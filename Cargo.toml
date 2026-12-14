@@ -1,0 +1,15 @@
+[package]
+name = "quiet-audio-player"
+version = "0.3.0"
+edition = "2021"
+description = "A minimal GNOME-style audio player with a compact playback toolbar"
+license = "MIT"
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.9" }
+rodio = "0.23"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

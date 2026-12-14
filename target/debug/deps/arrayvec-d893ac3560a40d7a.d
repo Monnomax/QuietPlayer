@@ -1,0 +1,11 @@
+/home/monnomax/bin/QuietPlayer/target/debug/deps/arrayvec-d893ac3560a40d7a.d: /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs
+
+/home/monnomax/bin/QuietPlayer/target/debug/deps/libarrayvec-d893ac3560a40d7a.rmeta: /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs
+
+/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/lib.rs:
+/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec_impl.rs:
+/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/arrayvec.rs:
+/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/array_string.rs:
+/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/char.rs:
+/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/errors.rs:
+/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/arrayvec-0.7.9/src/utils.rs:
