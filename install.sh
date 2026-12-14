@@ -54,7 +54,7 @@ fi
 
 cat <<MSG
 
-Quiet Player 0.3.0 встановлено.
+Quiet Player 0.3.8 встановлено.
 Виконуваний файл: $BIN_DIR/quiet-audio-player
 Ярлик:            $APP_DIR/$APP_ID.desktop
 Іконка:           quiet_player
