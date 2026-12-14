@@ -1,9 +1,0 @@
-/home/monnomax/Завантажене/quiet-audio-player-0.2.1-draggable/quiet-audio-player/target/release/deps/gtk4_macros-fd1ff81c976d5466.d: /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/lib.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/attribute_parser.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/composite_template_derive.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/template_callbacks_attribute.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/util.rs
-
-/home/monnomax/Завантажене/quiet-audio-player-0.2.1-draggable/quiet-audio-player/target/release/deps/libgtk4_macros-fd1ff81c976d5466.so: /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/lib.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/attribute_parser.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/composite_template_derive.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/template_callbacks_attribute.rs /home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/util.rs
-
-/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/lib.rs:
-/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/attribute_parser.rs:
-/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/composite_template_derive.rs:
-/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/template_callbacks_attribute.rs:
-/home/monnomax/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/gtk4-macros-0.11.5/src/util.rs:
