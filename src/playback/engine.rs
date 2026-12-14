@@ -1,0 +1,262 @@
+use std::error::Error;
+use std::fs::File;
+use std::path::Path;
+use std::time::Duration;
+
+use rodio::Source;
+
+use super::state::{
+    AudioPlayback, PlaybackController, PlaybackSnapshot, PlaybackState, RepeatMode,
+};
+
+fn create_player(
+    output: &rodio::MixerDeviceSink,
+    path: &Path,
+    paused: bool,
+) -> Result<(rodio::Player, Option<Duration>), Box<dyn Error>> {
+    let file = File::open(path)?;
+    let decoder = rodio::Decoder::try_from(file)?;
+    let duration = decoder.total_duration();
+
+    let player = rodio::Player::connect_new(output.mixer());
+    player.append(decoder);
+    if paused {
+        player.pause();
+    }
+
+    Ok((player, duration))
+}
+
+fn start_playback(path: &Path) -> Result<AudioPlayback, Box<dyn Error>> {
+    let output = rodio::DeviceSinkBuilder::open_default_sink()?;
+    let (player, duration) = create_player(&output, path, false)?;
+    Ok(AudioPlayback {
+        player,
+        output,
+        duration,
+    })
+}
+
+fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), Box<dyn Error>> {
+    let Some(path) = state.current_path.clone() else {
+        return Ok(());
+    };
+
+    if let Some(playback) = state.playback.as_mut() {
+        let (player, duration) = create_player(&playback.output, &path, paused)?;
+        playback.player = player;
+        playback.duration = duration;
+    } else {
+        state.playback = Some(start_playback(&path)?);
+        if paused {
+            if let Some(playback) = state.playback.as_ref() {
+                playback.player.pause();
+            }
+        }
+    }
+
+    state.paused = paused;
+    Ok(())
+}
+
+fn seek_to_position(state: &mut PlaybackState, position: Duration) {
+    let Some(duration) = state
+        .playback
+        .as_ref()
+        .and_then(|playback| playback.duration)
+    else {
+        return;
+    };
+    let target = position.min(duration);
+    let player_is_empty = state
+        .playback
+        .as_ref()
+        .map(|playback| playback.player.empty())
+        .unwrap_or(true);
+
+    if player_is_empty {
+        let was_paused = state.paused;
+        if let Err(error) = restart_current_track(state, was_paused) {
+            eprintln!("Quiet Player: could not restart track before seeking: {error}");
+            return;
+        }
+    }
+
+    if let Some(playback) = state.playback.as_ref() {
+        if let Err(error) = playback.player.try_seek(target) {
+            eprintln!("Quiet Player: seeking failed: {error}");
+        }
+    }
+}
+
+impl PlaybackController {
+    /// Replace the current track. A failed open leaves the controller without a track.
+    pub fn open_track(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        {
+            let mut state = self.state.borrow_mut();
+            state.playback = None;
+            state.current_path = Some(path.to_path_buf());
+            state.paused = false;
+        }
+
+        match start_playback(path) {
+            Ok(playback) => {
+                self.state.borrow_mut().playback = Some(playback);
+                Ok(())
+            }
+            Err(error) => {
+                self.state.borrow_mut().current_path = None;
+                Err(error)
+            }
+        }
+    }
+
+    pub fn toggle_play_pause(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.current_path.is_none() {
+            return;
+        }
+
+        let needs_restart = state
+            .playback
+            .as_ref()
+            .map(|playback| playback.player.empty())
+            .unwrap_or(true);
+
+        if needs_restart {
+            if let Err(error) = restart_current_track(&mut state, false) {
+                eprintln!("Quiet Player: could not restart track: {error}");
+            }
+            return;
+        }
+
+        if let Some(playback) = state.playback.as_ref() {
+            if state.paused {
+                playback.player.play();
+            } else {
+                playback.player.pause();
+            }
+            state.paused = !state.paused;
+        }
+    }
+
+    pub fn previous(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.current_path.is_none() {
+            return;
+        }
+        let was_paused = state.paused;
+        if let Err(error) = restart_current_track(&mut state, was_paused) {
+            eprintln!("Quiet Player: could not restart track: {error}");
+        }
+    }
+
+    pub fn toggle_shuffle(&self) {
+        let mut state = self.state.borrow_mut();
+        state.shuffle_enabled = !state.shuffle_enabled;
+    }
+
+    pub fn toggle_repeat(&self) {
+        let mut state = self.state.borrow_mut();
+        state.repeat_mode = state.repeat_mode.next();
+    }
+
+    pub fn seek_fraction(&self, fraction: f64) {
+        let duration = self
+            .state
+            .borrow()
+            .playback
+            .as_ref()
+            .and_then(|playback| playback.duration);
+        let Some(duration) = duration else {
+            return;
+        };
+        let fraction = fraction.clamp(0.0, 1.0);
+        let target = Duration::from_secs_f64(duration.as_secs_f64() * fraction);
+        seek_to_position(&mut self.state.borrow_mut(), target);
+    }
+
+    /// Positive seconds seek forward; negative seconds seek backward.
+    pub fn seek_relative(&self, seconds: i64) {
+        let mut state = self.state.borrow_mut();
+        let Some(playback) = state.playback.as_ref() else {
+            return;
+        };
+        let Some(duration) = playback.duration else {
+            return;
+        };
+        let current = if playback.player.empty() {
+            duration
+        } else {
+            playback.player.get_pos()
+        };
+        let target = if seconds >= 0 {
+            current
+                .saturating_add(Duration::from_secs(seconds as u64))
+                .min(duration)
+        } else {
+            current.saturating_sub(Duration::from_secs(seconds.unsigned_abs()))
+        };
+        seek_to_position(&mut state, target);
+    }
+
+    /// Called by the UI timer. Handles repeat and returns one consistent state snapshot.
+    pub fn tick(&self) -> PlaybackSnapshot {
+        {
+            let mut state = self.state.borrow_mut();
+            let should_repeat = state.repeat_mode != RepeatMode::Off
+                && !state.paused
+                && state
+                    .playback
+                    .as_ref()
+                    .map(|playback| playback.player.empty())
+                    .unwrap_or(false);
+
+            if should_repeat {
+                if let Err(error) = restart_current_track(&mut state, false) {
+                    eprintln!("Quiet Player: repeat failed: {error}");
+                    state.repeat_mode = RepeatMode::Off;
+                    state.paused = true;
+                }
+            }
+        }
+        self.snapshot()
+    }
+
+    pub fn snapshot(&self) -> PlaybackSnapshot {
+        let state = self.state.borrow();
+        let has_track = state.current_path.is_some() && state.playback.is_some();
+        let (position, duration, playing) = if let Some(playback) = state.playback.as_ref() {
+            let empty = playback.player.empty();
+            let position = if empty {
+                playback
+                    .duration
+                    .unwrap_or_else(|| playback.player.get_pos())
+            } else {
+                playback.player.get_pos()
+            };
+            (position, playback.duration, !state.paused && !empty)
+        } else {
+            (Duration::ZERO, None, false)
+        };
+        let progress_fraction = duration
+            .map(|duration| {
+                if duration.is_zero() {
+                    0.0
+                } else {
+                    (position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0)
+                }
+            })
+            .unwrap_or(0.0);
+
+        PlaybackSnapshot {
+            has_track,
+            is_playing: playing,
+            shuffle_enabled: state.shuffle_enabled,
+            repeat_mode: state.repeat_mode,
+            position,
+            duration,
+            progress_fraction,
+        }
+    }
+}

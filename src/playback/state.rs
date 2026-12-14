@@ -1,0 +1,94 @@
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub const ICON_SHUFFLE: &str = "media-playlist-shuffle-symbolic";
+pub const ICON_PREVIOUS: &str = "media-skip-backward-symbolic";
+pub const ICON_PLAY: &str = "media-playback-start-symbolic";
+pub const ICON_PAUSE: &str = "media-playback-pause-symbolic";
+pub const ICON_NEXT: &str = "media-skip-forward-symbolic";
+pub const ICON_REPEAT_OFF: &str = "media-playlist-no-repeat-symbolic";
+pub const ICON_REPEAT_ALL: &str = "media-playlist-repeat-symbolic";
+pub const ICON_REPEAT_ONE: &str = "media-playlist-repeat-one-symbolic";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepeatMode {
+    Off,
+    All,
+    One,
+}
+
+impl RepeatMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+
+    pub fn icon_name(self) -> &'static str {
+        match self {
+            Self::Off => ICON_REPEAT_OFF,
+            Self::All => ICON_REPEAT_ALL,
+            Self::One => ICON_REPEAT_ONE,
+        }
+    }
+
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Off => "Повтор вимкнено",
+            Self::All => "Повтор плейлиста",
+            Self::One => "Повтор одного треку",
+        }
+    }
+}
+
+pub(crate) struct AudioPlayback {
+    pub(crate) player: rodio::Player,
+    pub(crate) output: rodio::MixerDeviceSink,
+    pub(crate) duration: Option<Duration>,
+}
+
+pub(crate) struct PlaybackState {
+    pub(crate) playback: Option<AudioPlayback>,
+    pub(crate) current_path: Option<PathBuf>,
+    pub(crate) paused: bool,
+    pub(crate) shuffle_enabled: bool,
+    pub(crate) repeat_mode: RepeatMode,
+}
+
+impl Default for PlaybackState {
+    fn default() -> Self {
+        Self {
+            playback: None,
+            current_path: None,
+            paused: false,
+            shuffle_enabled: false,
+            repeat_mode: RepeatMode::Off,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PlaybackSnapshot {
+    pub has_track: bool,
+    pub is_playing: bool,
+    pub shuffle_enabled: bool,
+    pub repeat_mode: RepeatMode,
+    pub position: Duration,
+    pub duration: Option<Duration>,
+    pub progress_fraction: f64,
+}
+
+pub struct PlaybackController {
+    pub(crate) state: RefCell<PlaybackState>,
+}
+
+impl Default for PlaybackController {
+    fn default() -> Self {
+        Self {
+            state: RefCell::new(PlaybackState::default()),
+        }
+    }
+}
