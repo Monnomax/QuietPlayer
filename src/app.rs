@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adw::gio;
@@ -11,8 +12,12 @@ use adw::{gtk, Application, ApplicationWindow};
 
 use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
+use crate::media::library::{library_sources_modified, scan_library_sources, TrackInfo};
 use crate::media::metadata::read_track_metadata;
 use crate::playback::PlaybackController;
+use crate::settings::SettingsWindow;
+use crate::tool_bar::ToolBar;
+use crate::track_list::TrackList;
 
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 260;
@@ -26,7 +31,10 @@ pub fn run() -> glib::ExitCode {
     let controller = Rc::new(PlaybackController::default());
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
 
-    app.connect_startup(|_| MainBar::install_css());
+    app.connect_startup(|_| {
+        MainBar::install_css();
+        TrackList::install_css();
+    });
 
     {
         let controller = Rc::clone(&controller);
@@ -86,12 +94,26 @@ fn open_track(
     }
 }
 
+fn start_library_scan(result: Arc<Mutex<Option<Vec<TrackInfo>>>>) {
+    std::thread::spawn(move || {
+        let tracks = scan_library_sources();
+        let mut slot = result
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = Some(tracks);
+    });
+}
+
 fn show_window(
     app: &Application,
     controller: Rc<PlaybackController>,
     main_bar_slot: Rc<RefCell<Option<MainBar>>>,
 ) {
-    if let Some(window) = app.windows().into_iter().next() {
+    if let Some(window) = app
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<ApplicationWindow>().ok())
+    {
         window.present();
         return;
     }
@@ -111,11 +133,43 @@ fn show_window(
     root.append(main_bar.widget());
     *main_bar_slot.borrow_mut() = Some(main_bar.clone());
 
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.set_hexpand(true);
-    content.set_vexpand(true);
-    content.set_can_target(true);
-    root.append(&content);
+    // The track list occupies all space between MainBar and ToolBar.
+    let controller_for_track_list = Rc::clone(&controller);
+    let main_bar_slot_for_track_list = Rc::clone(&main_bar_slot);
+    let track_list = TrackList::new(move |path| {
+        open_track(
+            &controller_for_track_list,
+            &main_bar_slot_for_track_list,
+            &path,
+        );
+    });
+    root.append(track_list.widget());
+    track_list.set_scanning();
+    let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
+    start_library_scan(Arc::clone(&pending_tracks));
+
+    let settings_window = SettingsWindow::new(app, &window);
+
+    let tool_bar = ToolBar::new();
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    tool_bar.panel().append(&spacer);
+
+    let settings_button = gtk::Button::builder()
+        .icon_name("application-menu-symbolic")
+        .tooltip_text("Налаштування")
+        .has_frame(false)
+        .focusable(false)
+        .build();
+    settings_button.add_css_class("flat");
+    settings_button.set_size_request(40, 40);
+    settings_button.set_margin_end(8);
+
+    let settings_window_for_button = settings_window.clone();
+    settings_button.connect_clicked(move |_| settings_window_for_button.present());
+    tool_bar.panel().append(&settings_button);
+
+    root.append(tool_bar.widget());
 
     // Preserve native, Wayland-compatible window dragging in the empty area.
     let move_gesture = gtk::GestureClick::new();
@@ -139,10 +193,53 @@ fn show_window(
             toplevel.begin_move(&device, gtk::gdk::BUTTON_PRIMARY as i32, x, y, timestamp);
         }
     });
-    content.add_controller(move_gesture);
+    track_list.widget().add_controller(move_gesture);
 
     window.set_content(Some(&root));
     window.present();
+
+    // Apply scan results on GTK's main thread and notice source-list changes.
+    let weak_window_for_scan = window.downgrade();
+    let track_list_for_scan = track_list.clone();
+    let pending_tracks_for_scan = Arc::clone(&pending_tracks);
+    let mut last_sources_modified = library_sources_modified();
+    let mut scan_in_progress = true;
+    let mut rescan_requested = false;
+    glib::timeout_add_local(Duration::from_millis(300), move || {
+        if weak_window_for_scan.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
+
+        let completed_tracks = pending_tracks_for_scan
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        if let Some(tracks) = completed_tracks {
+            track_list_for_scan.set_tracks(&tracks);
+            scan_in_progress = false;
+
+            if rescan_requested {
+                rescan_requested = false;
+                track_list_for_scan.set_scanning();
+                scan_in_progress = true;
+                start_library_scan(Arc::clone(&pending_tracks_for_scan));
+            }
+        }
+
+        let current_sources_modified = library_sources_modified();
+        if current_sources_modified != last_sources_modified {
+            last_sources_modified = current_sources_modified;
+            if scan_in_progress {
+                rescan_requested = true;
+            } else {
+                track_list_for_scan.set_scanning();
+                scan_in_progress = true;
+                start_library_scan(Arc::clone(&pending_tracks_for_scan));
+            }
+        }
+
+        glib::ControlFlow::Continue
+    });
 
     // One timer updates ControlBox, InfoBox and progress from the same snapshot.
     let weak_window = window.downgrade();
