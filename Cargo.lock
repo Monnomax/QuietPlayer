@@ -1073,8 +1073,10 @@ dependencies = [
 
 [[package]]
 name = "quiet-audio-player"
-version = "0.3.8"
+version = "0.3.15"
 dependencies = [
+ "gdk-pixbuf",
+ "gtk4",
  "libadwaita",
  "lofty",
  "rodio",

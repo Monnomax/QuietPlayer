@@ -18,10 +18,10 @@ if ! command -v pkg-config >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! pkg-config --exists gtk4 libadwaita-1; then
-    echo "Помилка: не знайдено GTK4 та/або Libadwaita development libraries." >&2
+if ! pkg-config --exists gtk4 libadwaita-1 gdk-pixbuf-2.0; then
+    echo "Помилка: не знайдено GTK4, Libadwaita та/або GdkPixbuf development libraries." >&2
     echo "Встанови залежності командою:" >&2
-    echo "  sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev" >&2
+    echo "  sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libgdk-pixbuf-2.0-dev libasound2-dev" >&2
     exit 1
 fi
 
@@ -54,12 +54,12 @@ fi
 
 cat <<MSG
 
-Quiet Player 0.3.8 встановлено.
+Quiet Player 0.3.15 встановлено.
 Виконуваний файл: $BIN_DIR/quiet-audio-player
 Ярлик:            $APP_DIR/$APP_ID.desktop
 Іконка:           quiet_player
 
-Панель керування: 60 px заввишки, ControlBox — 330 × 60 px.
+Панель керування: 60 px заввишки, ControlBox — 330 × 60 px; кнопки — 60 × 60 px.
 Кнопки рівномірно розподілені по ControlBox.
 
 Закрий попередній екземпляр Quiet Player перед запуском оновленої версії.

@@ -1,10 +1,12 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use lofty::file::TaggedFileExt;
+use lofty::picture::PictureType;
 use lofty::tag::Accessor;
 use rodio::Source;
 use std::error::Error;
-use std::fs::File;
+use std::fs::{self, File};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -105,6 +107,8 @@ struct PlayerControls {
 struct TrackInfoWidgets {
     title: gtk::Label,
     artist_album: gtk::Label,
+    artwork: gtk::Picture,
+    artwork_path: Rc<RefCell<Option<PathBuf>>>,
 }
 
 /// Read common track metadata. If the title tag is missing, use the file name.
@@ -153,11 +157,88 @@ fn read_track_metadata(path: &Path) -> (String, String) {
     (title, artist_album)
 }
 
+// quiet-player-art-box: find and cache the embedded front-cover image.
+fn detect_album_art_extension(data: &[u8]) -> Option<&'static str> {
+    if data.starts_with(b"\xFF\xD8\xFF") {
+        Some("jpg")
+    } else if data.starts_with(b"\x89PNG\r\n\x1A\n") {
+        Some("png")
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if data.starts_with(b"BM") {
+        Some("bmp")
+    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
+        Some("tif")
+    } else {
+        None
+    }
+}
+
+/// Save the original embedded cover to the user cache and return its path.
+/// The cached file is not resized, so the default image viewer opens full size.
+fn extract_album_art(path: &Path) -> Option<PathBuf> {
+    let tagged_file = lofty::read_from_path(path).ok()?;
+    let tag = tagged_file
+        .primary_tag()
+        .or_else(|| tagged_file.first_tag())?;
+    let picture = tag
+        .get_picture_type(PictureType::CoverFront)
+        .or_else(|| tag.pictures().first())?;
+    let data = picture.data();
+    if data.is_empty() {
+        return None;
+    }
+
+    let extension = picture
+        .mime_type()
+        .and_then(|mime_type| mime_type.ext())
+        .or_else(|| detect_album_art_extension(data))?;
+
+    let cache_root = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
+    let artwork_dir = cache_root.join("quiet-player").join("album-art");
+    fs::create_dir_all(&artwork_dir).ok()?;
+
+    // Include both source path and image bytes to avoid replacing an image
+    // that may already be open in the external image viewer.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    data.hash(&mut hasher);
+    let artwork_path = artwork_dir.join(format!("cover-{:016x}.{extension}", hasher.finish()));
+
+    if !artwork_path.exists() {
+        fs::write(&artwork_path, data).ok()?;
+    }
+
+    Some(artwork_path)
+}
+
 /// Install the InfoBox styling for this GTK display.
+/// Create a small display-only thumbnail; the cached original remains full-size.
+fn create_artwork_thumbnail(original_path: &Path) -> Option<PathBuf> {
+    const THUMBNAIL_SIZE: i32 = 50;
+
+    let stem = original_path.file_stem()?.to_string_lossy();
+    let thumbnail_path = original_path.with_file_name(format!("{stem}-50px.png"));
+
+    if thumbnail_path.exists() {
+        return Some(thumbnail_path);
+    }
+
+    let pixbuf =
+        gdk_pixbuf::Pixbuf::from_file_at_scale(original_path, THUMBNAIL_SIZE, THUMBNAIL_SIZE, true)
+            .ok()?;
+    pixbuf.savev(&thumbnail_path, "png", &[]).ok()?;
+
+    Some(thumbnail_path)
+}
+
 fn install_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_data(
         r#".quiet-player-info-box { background-color: #313135; border-radius: 10px; }
+.quiet-player-art-box { background-color: #313135; border-radius: 10px; }
 .quiet-player-info-box label { color: #f2f2f3; }
 .quiet-player-info-box label.quiet-player-info-details { color: #c3c3c8; font-size: 0.9em; }
 
@@ -249,6 +330,39 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
     Ok(())
 }
 
+// quiet-player-progress-interaction: seek while preserving the current pause state.
+fn seek_to_position(state: &mut PlaybackState, position: Duration) {
+    let Some(duration) = state
+        .playback
+        .as_ref()
+        .and_then(|playback| playback.duration)
+    else {
+        return;
+    };
+
+    let target = position.min(duration);
+    let player_is_empty = state
+        .playback
+        .as_ref()
+        .map(|playback| playback.player.empty())
+        .unwrap_or(true);
+
+    // A completed source has left the queue; recreate it before seeking again.
+    if player_is_empty {
+        let was_paused = state.paused;
+        if let Err(error) = restart_current_track(state, was_paused) {
+            eprintln!("Quiet Player: could not restart track before seeking: {error}");
+            return;
+        }
+    }
+
+    if let Some(playback) = state.playback.as_ref() {
+        if let Err(error) = playback.player.try_seek(target) {
+            eprintln!("Quiet Player: seeking failed: {error}");
+        }
+    }
+}
+
 fn icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .icon_name(icon_name)
@@ -337,12 +451,12 @@ fn show_window(
     top_panel.set_vexpand(false);
     top_panel.set_size_request(-1, PANEL_HEIGHT);
 
-    // Transparent 330 × 60 px ControlBox with five equally sized buttons.
+    // Transparent 330 × 60 px ControlBox. The 300 px button group is centered inside it.
     let control_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     control_box.set_size_request(CONTROL_BOX_WIDTH, PANEL_HEIGHT);
     control_box.set_hexpand(false);
     control_box.set_vexpand(false);
-    control_box.set_homogeneous(true);
+    control_box.set_homogeneous(false);
 
     let controls = PlayerControls {
         shuffle: icon_button(ICON_SHUFFLE, "Увімкнути випадкове відтворення"),
@@ -352,13 +466,77 @@ fn show_window(
         repeat: icon_button(ICON_REPEAT_OFF, "Повтор вимкнено"),
     };
 
-    control_box.append(&controls.shuffle);
-    control_box.append(&controls.previous);
-    control_box.append(&controls.play_pause);
-    control_box.append(&controls.next);
-    control_box.append(&controls.repeat);
+    // quiet-player-square-controls: centered 5 × 60 px button row.
+    // Five adjacent 60 px buttons occupy 300 px, leaving 15 px on each side.
+    let controls_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    controls_row.set_size_request(300, PANEL_HEIGHT);
+    controls_row.set_hexpand(false);
+    controls_row.set_vexpand(false);
+    controls_row.set_halign(gtk::Align::Center);
+    controls_row.set_valign(gtk::Align::Center);
+    controls_row.set_homogeneous(true);
+
+    for button in [
+        &controls.shuffle,
+        &controls.previous,
+        &controls.play_pause,
+        &controls.next,
+        &controls.repeat,
+    ] {
+        button.set_size_request(60, 60);
+        button.set_hexpand(true);
+        button.set_vexpand(true);
+    }
+
+    controls_row.append(&controls.shuffle);
+    controls_row.append(&controls.previous);
+    controls_row.append(&controls.play_pause);
+    controls_row.append(&controls.next);
+    controls_row.append(&controls.repeat);
+    control_box.append(&controls_row);
     top_panel.append(&control_box);
-    // Flexible InfoBox between the fixed ControlBox and SearchBox.
+
+    // quiet-player-art-box: 50×50 album cover, vertically inset by 5 px.
+    let art_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    art_box.set_size_request(50, 50);
+    art_box.set_hexpand(false);
+    art_box.set_vexpand(false);
+    art_box.set_margin_start(0);
+    art_box.set_margin_end(0);
+    art_box.set_margin_top(5);
+    art_box.set_margin_bottom(5);
+    art_box.set_overflow(gtk::Overflow::Hidden);
+    art_box.add_css_class("quiet-player-art-box");
+
+    let art_picture = gtk::Picture::new();
+    art_picture.set_size_request(50, 50);
+    art_picture.set_hexpand(true);
+    art_picture.set_vexpand(true);
+    art_picture.set_can_shrink(true);
+    art_picture.set_content_fit(gtk::ContentFit::Cover);
+    art_picture.set_cursor_from_name(Some("pointer"));
+    art_picture.set_tooltip_text(Some("Відкрити оригінальну обкладинку"));
+    art_box.append(&art_picture);
+
+    let artwork_path_slot: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+    let artwork_click = gtk::GestureClick::new();
+    artwork_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    let artwork_path_for_click = Rc::clone(&artwork_path_slot);
+    artwork_click.connect_released(move |_, _, _, _| {
+        let Some(path) = artwork_path_for_click.borrow().clone() else {
+            return;
+        };
+        let uri = gio::File::for_path(&path).uri();
+        if let Err(error) =
+            gio::AppInfo::launch_default_for_uri(uri.as_str(), None::<&gio::AppLaunchContext>)
+        {
+            eprintln!("Quiet Player: could not open album artwork: {error}");
+        }
+    });
+    art_picture.add_controller(artwork_click);
+    top_panel.append(&art_box);
+
+    // Flexible InfoBox between the fixed ControlBox, ArtBox and SearchBox.
     // Its width is the remaining panel width after the two 330 px boxes and margins.
     let info_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     info_box.set_hexpand(true);
@@ -366,7 +544,7 @@ fn show_window(
     info_box.set_size_request(0, -1);
     info_box.set_margin_top(5);
     info_box.set_margin_bottom(5);
-    info_box.set_margin_start(55);
+    info_box.set_margin_start(5);
     info_box.set_margin_end(55);
     info_box.set_overflow(gtk::Overflow::Hidden);
     info_box.add_css_class("quiet-player-info-box");
@@ -409,11 +587,45 @@ fn show_window(
     total_duration_label.set_xalign(1.0);
     total_duration_label.add_css_class("quiet-player-info-details");
 
-    let info_details_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    // Left-click the duration label to toggle between total and remaining time.
+    let remaining_time_mode = Rc::new(Cell::new(false));
+    let remaining_time_click = gtk::GestureClick::new();
+    remaining_time_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    let remaining_mode_for_click = Rc::clone(&remaining_time_mode);
+    let duration_label_for_click = total_duration_label.clone();
+    remaining_time_click.connect_pressed(move |_, _, _, _| {
+        let show_remaining = !remaining_mode_for_click.get();
+        remaining_mode_for_click.set(show_remaining);
+        duration_label_for_click.set_tooltip_text(Some(if show_remaining {
+            "Клацніть, щоб показати загальну тривалість"
+        } else {
+            "Клацніть, щоб показати час до завершення"
+        }));
+    });
+    total_duration_label.set_cursor_from_name(Some("pointer"));
+    total_duration_label.set_tooltip_text(Some("Клацніть, щоб показати час до завершення"));
+    total_duration_label.add_controller(remaining_time_click);
+
+    // Overlay keeps the metadata centered against the full InfoBox width.
+    // Timecodes sit at the edges and cannot shift the centered artist/album text.
+    let info_details_row = gtk::Overlay::new();
     info_details_row.set_hexpand(true);
-    info_details_row.append(&current_position_label);
-    info_details_row.append(&artist_album_label);
-    info_details_row.append(&total_duration_label);
+    info_details_row.set_child(Some(&artist_album_label));
+
+    // Symmetric margins reserve space for both timecodes without moving the center.
+    artist_album_label.set_margin_start(56);
+    artist_album_label.set_margin_end(56);
+    artist_album_label.set_halign(gtk::Align::Fill);
+    artist_album_label.set_hexpand(true);
+    artist_album_label.set_xalign(0.5);
+
+    current_position_label.set_halign(gtk::Align::Start);
+    current_position_label.set_valign(gtk::Align::Center);
+    info_details_row.add_overlay(&current_position_label);
+
+    total_duration_label.set_halign(gtk::Align::End);
+    total_duration_label.set_valign(gtk::Align::Center);
+    info_details_row.add_overlay(&total_duration_label);
 
     info_text.append(&track_title_label);
     info_text.append(&info_details_row);
@@ -427,11 +639,81 @@ fn show_window(
     progress_bar.set_size_request(-1, 5);
     progress_bar.add_css_class("quiet-player-progress");
     info_box.append(&progress_bar);
+    // quiet-player-progress-interaction: click to seek to the clicked point.
+    progress_bar.set_can_target(true);
+    progress_bar.set_cursor_from_name(Some("pointer"));
+    progress_bar.set_tooltip_text(Some(
+        "Клік — перейти до позиції · Коліщатко — перемотування на 5 секунд",
+    ));
+
+    let progress_click = gtk::GestureClick::new();
+    progress_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    progress_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let state_for_progress_click = Rc::clone(&state);
+    let progress_for_click = progress_bar.clone();
+    progress_click.connect_released(move |_gesture, _n_press, x, _y| {
+        let width = progress_for_click.width();
+        if width <= 0 {
+            return;
+        }
+
+        let fraction = (x / f64::from(width)).clamp(0.0, 1.0);
+        let mut state = state_for_progress_click.borrow_mut();
+        let Some(duration) = state
+            .playback
+            .as_ref()
+            .and_then(|playback| playback.duration)
+        else {
+            return;
+        };
+        let target = Duration::from_secs_f64(duration.as_secs_f64() * fraction);
+        seek_to_position(&mut state, target);
+    });
+    progress_bar.add_controller(progress_click);
+
+    // A discrete wheel notch always seeks by exactly five seconds.
+    let progress_scroll = gtk::EventControllerScroll::new(
+        gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
+    );
+    progress_scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let state_for_progress_scroll = Rc::clone(&state);
+    progress_scroll.connect_scroll(move |_controller, _dx, dy| {
+        if dy == 0.0 {
+            return glib::Propagation::Proceed;
+        }
+
+        let mut state = state_for_progress_scroll.borrow_mut();
+        let Some(playback) = state.playback.as_ref() else {
+            return glib::Propagation::Proceed;
+        };
+        let Some(duration) = playback.duration else {
+            return glib::Propagation::Proceed;
+        };
+
+        let current = if playback.player.empty() {
+            duration
+        } else {
+            playback.player.get_pos()
+        };
+        let step = Duration::from_secs(5);
+        let target = if dy < 0.0 {
+            current.saturating_add(step).min(duration)
+        } else {
+            current.saturating_sub(step)
+        };
+
+        seek_to_position(&mut state, target);
+        glib::Propagation::Stop
+    });
+    progress_bar.add_controller(progress_scroll);
+
     top_panel.append(&info_box);
 
     *info_slot.borrow_mut() = Some(TrackInfoWidgets {
         title: track_title_label,
         artist_album: artist_album_label,
+        artwork: art_picture.clone(),
+        artwork_path: Rc::clone(&artwork_path_slot),
     });
 
     // Transparent 330 × 60 px SearchBox with a centered standard GTK search entry.
@@ -564,6 +846,7 @@ fn show_window(
     let progress_bar_weak = progress_bar.downgrade();
     let current_position_weak = current_position_label.downgrade();
     let total_duration_weak = total_duration_label.downgrade();
+    let remaining_time_mode_for_timer = Rc::clone(&remaining_time_mode);
 
     glib::timeout_add_local(Duration::from_millis(150), move || {
         let Some(play_button) = play_button_weak.upgrade() else {
@@ -599,11 +882,19 @@ fn show_window(
             .and_then(|playback| playback.duration);
 
         current_position_label.set_text(&format_time(current_position));
-        total_duration_label.set_text(
-            &total_duration
-                .map(format_time)
-                .unwrap_or_else(|| "--:--".to_owned()),
-        );
+        let total_duration_text = total_duration
+            .map(|duration| {
+                if remaining_time_mode_for_timer.get() {
+                    format!(
+                        "-{}",
+                        format_time(duration.saturating_sub(current_position))
+                    )
+                } else {
+                    format_time(duration)
+                }
+            })
+            .unwrap_or_else(|| "--:--".to_owned());
+        total_duration_label.set_text(&total_duration_text);
 
         let progress_fraction = state
             .playback
@@ -718,6 +1009,7 @@ fn main() -> glib::ExitCode {
             };
 
             let metadata = read_track_metadata(&path);
+            let artwork_path = extract_album_art(&path);
             let mut state = state.borrow_mut();
             state.playback = None;
             state.current_path = Some(path.clone());
@@ -737,9 +1029,23 @@ fn main() -> glib::ExitCode {
                 if state.current_path.is_some() {
                     info.title.set_text(&metadata.0);
                     info.artist_album.set_text(&metadata.1);
+                    if let Some(artwork_path) = artwork_path.as_ref() {
+                        if let Some(thumbnail_path) = create_artwork_thumbnail(artwork_path) {
+                            info.artwork.set_filename(Some(&thumbnail_path));
+                            *info.artwork_path.borrow_mut() = Some(artwork_path.clone());
+                        } else {
+                            info.artwork.set_filename(None::<&Path>);
+                            *info.artwork_path.borrow_mut() = None;
+                        }
+                    } else {
+                        info.artwork.set_filename(None::<&Path>);
+                        *info.artwork_path.borrow_mut() = None;
+                    }
                 } else {
                     info.title.set_text("");
                     info.artist_album.set_text("");
+                    info.artwork.set_filename(None::<&Path>);
+                    *info.artwork_path.borrow_mut() = None;
                 }
             }
 
