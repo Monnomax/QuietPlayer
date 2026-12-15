@@ -38,9 +38,9 @@ fn create_player(
     Ok((player, duration))
 }
 
-fn start_playback(path: &Path) -> Result<AudioPlayback, Box<dyn Error>> {
+fn start_playback(path: &Path, paused: bool) -> Result<AudioPlayback, Box<dyn Error>> {
     let output = rodio::DeviceSinkBuilder::open_default_sink()?;
-    let (player, duration) = create_player(&output, path, false)?;
+    let (player, duration) = create_player(&output, path, paused)?;
     Ok(AudioPlayback {
         player,
         output,
@@ -58,12 +58,7 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
         playback.player = player;
         playback.duration = duration;
     } else {
-        state.playback = Some(start_playback(&path)?);
-        if paused {
-            if let Some(playback) = state.playback.as_ref() {
-                playback.player.pause();
-            }
-        }
+        state.playback = Some(start_playback(&path, paused)?);
     }
 
     state.paused = paused;
@@ -105,22 +100,44 @@ fn seek_to_position(state: &mut PlaybackState, position: Duration) {
 impl PlaybackController {
     /// Replace the current track. A failed open leaves the controller without a track.
     pub fn open_track(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        self.open_track_with_paused(path, false)
+    }
+
+    /// Restore a saved track at its previous position, always paused.
+    pub fn restore_track(&self, path: &Path, position: Duration) -> Result<(), Box<dyn Error>> {
+        self.open_track_with_paused(path, true)?;
+        let mut state = self.state.borrow_mut();
+        seek_to_position(&mut state, position);
+        state.paused = true;
+        Ok(())
+    }
+
+    /// Restore persisted playback modes without triggering UI callbacks.
+    pub fn restore_modes(&self, shuffle_enabled: bool, repeat_mode: RepeatMode) {
+        let mut state = self.state.borrow_mut();
+        state.shuffle_enabled = shuffle_enabled;
+        state.repeat_mode = repeat_mode;
+    }
+
+    fn open_track_with_paused(&self, path: &Path, paused: bool) -> Result<(), Box<dyn Error>> {
         {
             let mut state = self.state.borrow_mut();
             state.playback = None;
             state.current_path = Some(path.to_path_buf());
-            state.paused = false;
+            state.paused = paused;
             state.finished_reported = false;
             state.finished_event_pending = false;
         }
 
-        match start_playback(path) {
+        match start_playback(path, paused) {
             Ok(playback) => {
                 self.state.borrow_mut().playback = Some(playback);
                 Ok(())
             }
             Err(error) => {
-                self.state.borrow_mut().current_path = None;
+                let mut state = self.state.borrow_mut();
+                state.current_path = None;
+                state.paused = false;
                 Err(error)
             }
         }

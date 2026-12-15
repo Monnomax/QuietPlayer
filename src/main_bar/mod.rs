@@ -98,6 +98,212 @@ progressbar.quiet-player-progress > trough > progress { min-height: 5px; border:
         &self.root
     }
 
+    /// Adds native maximize-on-double-click and Wayland window dragging to MainBar.
+    /// Child controls keep their click behavior; dragging begins only after GTK
+    /// recognizes an actual pointer drag.
+    /// Adds native maximize-on-double-click and Wayland window dragging to MainBar.
+    /// The click and drag gestures share a group so claiming the first press does
+    /// not prevent the drag recognizer from seeing the same pointer sequence.
+    pub fn install_window_interactions(&self, window: &adw::ApplicationWindow) {
+        use std::cell::{Cell, RefCell};
+
+        let debug = std::env::var_os("QUIET_PLAYER_GESTURE_DEBUG").is_some();
+
+        if debug {
+            window.connect_maximized_notify(|window| {
+                eprintln!(
+                    "[MAINBAR_GESTURE] maximized_notify={}",
+                    window.is_maximized()
+                );
+            });
+        }
+
+        // Click recognition is intentionally independent from the drag action.
+        // Claim the first background press so child widgets cannot consume the
+        // first half of a double-click, then use GTK's native press_count.
+        let click = gtk::GestureClick::new();
+        click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+        let window_for_click = window.downgrade();
+        let root_for_click = self.root.downgrade();
+        click.connect_pressed(move |gesture, press_count, x, y| {
+            let (Some(window), Some(main_bar)) =
+                (window_for_click.upgrade(), root_for_click.upgrade())
+            else {
+                let _ = gesture.set_state(gtk::EventSequenceState::Denied);
+                return;
+            };
+
+            let target = main_bar_target_is_interactive(&window, &main_bar, x, y);
+            if debug {
+                eprintln!("[MAINBAR_GESTURE] press_count={press_count}, target={target:?}");
+            }
+
+            match target {
+                Some(true) | None => {
+                    let _ = gesture.set_state(gtk::EventSequenceState::Denied);
+                }
+                Some(false) => {
+                    let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
+                    if press_count == 2 {
+                        let was_maximized = window.is_maximized();
+                        if debug {
+                            eprintln!(
+                                "[MAINBAR_GESTURE] double_click_toggle before={was_maximized}"
+                            );
+                        }
+                        if was_maximized {
+                            window.unmaximize();
+                        } else {
+                            window.maximize();
+                        }
+                    }
+                }
+            }
+        });
+
+        // GtkGestureDrag::drag-begin can be emitted as soon as the button
+        // sequence is recognized. It is NOT proof that the pointer has moved.
+        // Record the press there, but begin the compositor move only after a
+        // real pointer displacement in drag-update.
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(gtk::gdk::BUTTON_PRIMARY);
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+        let drag_candidate = std::rc::Rc::new(Cell::new(false));
+        let drag_started = std::rc::Rc::new(Cell::new(false));
+        let drag_origin = std::rc::Rc::new(Cell::new((0.0_f64, 0.0_f64)));
+        let drag_device = std::rc::Rc::new(RefCell::new(None::<gtk::gdk::Device>));
+        let drag_timestamp = std::rc::Rc::new(Cell::new(gtk::gdk::CURRENT_TIME));
+
+        {
+            let candidate = std::rc::Rc::clone(&drag_candidate);
+            let started = std::rc::Rc::clone(&drag_started);
+            let origin = std::rc::Rc::clone(&drag_origin);
+            let device_slot = std::rc::Rc::clone(&drag_device);
+            let timestamp_slot = std::rc::Rc::clone(&drag_timestamp);
+            let window_for_drag = window.downgrade();
+            let root_for_drag = self.root.downgrade();
+
+            drag.connect_drag_begin(move |gesture, start_x, start_y| {
+                let (Some(window), Some(main_bar)) =
+                    (window_for_drag.upgrade(), root_for_drag.upgrade())
+                else {
+                    candidate.set(false);
+                    let _ = gesture.set_state(gtk::EventSequenceState::Denied);
+                    return;
+                };
+
+                let target =
+                    main_bar_target_is_interactive(&window, &main_bar, start_x, start_y);
+                candidate.set(target == Some(false));
+                started.set(false);
+                origin.set((start_x, start_y));
+                *device_slot.borrow_mut() = gesture.device();
+                timestamp_slot.set(
+                    gesture
+                        .last_event(None)
+                        .map(|event| event.time())
+                        .unwrap_or(gtk::gdk::CURRENT_TIME),
+                );
+
+                if debug {
+                    eprintln!(
+                        "[MAINBAR_GESTURE] drag_begin target={target:?}; waiting for pointer movement"
+                    );
+                }
+            });
+        }
+
+        {
+            let candidate = std::rc::Rc::clone(&drag_candidate);
+            let started = std::rc::Rc::clone(&drag_started);
+            let origin = std::rc::Rc::clone(&drag_origin);
+            let device_slot = std::rc::Rc::clone(&drag_device);
+            let timestamp_slot = std::rc::Rc::clone(&drag_timestamp);
+            let window_for_update = window.downgrade();
+            let root_for_update = self.root.downgrade();
+
+            drag.connect_drag_update(move |gesture, offset_x, offset_y| {
+                const DRAG_THRESHOLD: f64 = 8.0;
+                if !candidate.get() || started.get() || offset_x.hypot(offset_y) < DRAG_THRESHOLD {
+                    return;
+                }
+
+                let (Some(window), Some(main_bar)) =
+                    (window_for_update.upgrade(), root_for_update.upgrade())
+                else {
+                    candidate.set(false);
+                    return;
+                };
+                let device = device_slot.borrow().clone().or_else(|| gesture.device());
+                let Some(device) = device else {
+                    candidate.set(false);
+                    return;
+                };
+                let Some(surface) = window.surface() else {
+                    candidate.set(false);
+                    return;
+                };
+                let Some(toplevel) = surface.downcast_ref::<gtk::gdk::Toplevel>() else {
+                    candidate.set(false);
+                    return;
+                };
+
+                let (start_x, start_y) = origin.get();
+                let timestamp = timestamp_slot.get();
+                toplevel.begin_move(
+                    &device,
+                    gtk::gdk::BUTTON_PRIMARY as i32,
+                    start_x,
+                    start_y,
+                    timestamp,
+                );
+                started.set(true);
+
+                if debug {
+                    eprintln!(
+                        "[MAINBAR_GESTURE] move_started offset=({offset_x:.1}, {offset_y:.1})"
+                    );
+                }
+            });
+        }
+
+        let reset_drag = {
+            let candidate = std::rc::Rc::clone(&drag_candidate);
+            let started = std::rc::Rc::clone(&drag_started);
+            let device_slot = std::rc::Rc::clone(&drag_device);
+            let root = self.root.downgrade();
+            move || {
+                candidate.set(false);
+                started.set(false);
+                *device_slot.borrow_mut() = None;
+                if let Some(root) = root.upgrade() {}
+            }
+        };
+
+        {
+            let reset = reset_drag.clone();
+            drag.connect_drag_end(move |_gesture, _offset_x, _offset_y| reset());
+        }
+        drag.connect_cancel(move |_gesture, _sequence| reset_drag());
+
+        // Grouping lets both recognizers observe a background press. The click
+        // gesture handles double-click; the drag gesture acts only past 8 px.
+        click.group_with(&drag);
+        window.add_controller(click);
+        window.add_controller(drag);
+    }
+
+    pub fn set_remaining_mode(&self, show_remaining: bool) {
+        self.info.set_remaining_mode(show_remaining);
+    }
+
+    pub fn remaining_mode(&self) -> bool {
+        self.info.remaining_mode()
+    }
+
     pub fn update(&self, snapshot: &PlaybackSnapshot) {
         self.controls.update(snapshot);
         self.info.update(snapshot);
@@ -112,5 +318,33 @@ progressbar.quiet-player-progress > trough > progress { min-height: 5px; border:
     pub fn clear_track_info(&self) {
         self.info.set_metadata("", "");
         self.artwork.set_artwork(None, None);
+    }
+}
+
+fn main_bar_target_is_interactive(
+    window: &adw::ApplicationWindow,
+    main_bar: &gtk::Box,
+    x: f64,
+    y: f64,
+) -> Option<bool> {
+    let mut target = window.pick(x, y, gtk::PickFlags::DEFAULT)?;
+    let main_bar_widget: gtk::Widget = main_bar.clone().upcast();
+    let mut interactive = false;
+
+    loop {
+        if target.is::<gtk::Button>()
+            || target.is::<gtk::SearchEntry>()
+            || target.is::<gtk::ProgressBar>()
+            || target.is::<gtk::Picture>()
+            || target.has_css_class("quiet-player-clickable-timecode")
+        {
+            interactive = true;
+        }
+
+        if target == main_bar_widget {
+            return Some(interactive);
+        }
+
+        target = target.parent()?;
     }
 }

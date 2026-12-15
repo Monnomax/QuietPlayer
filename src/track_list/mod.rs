@@ -24,7 +24,7 @@ pub struct TrackList {
 }
 
 impl TrackList {
-    pub fn new<F>(on_track_activated: F) -> Self
+    pub fn new<F>(on_track_activated: F, initial_sort_state: Option<(String, bool)>) -> Self
     where
         F: Fn(PathBuf) + 'static,
     {
@@ -42,7 +42,12 @@ impl TrackList {
         let on_track_activated: Rc<dyn Fn(PathBuf)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
         let visible_columns = Rc::new(RefCell::new(load_visible_columns()));
-        let sort_state = Rc::new(RefCell::new(None::<(String, bool)>));
+        let initial_sort_state = initial_sort_state.filter(|(id, _)| {
+            columns::COLUMNS
+                .iter()
+                .any(|column| column.id == id.as_str())
+        });
+        let sort_state = Rc::new(RefCell::new(initial_sort_state));
 
         // A shared horizontal adjustment keeps the header aligned with the rows
         // when users enable more columns than fit in the window.
@@ -189,6 +194,10 @@ impl TrackList {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    pub fn sort_state(&self) -> Option<(String, bool)> {
+        self.sort_state.borrow().clone()
     }
 
     pub fn set_scanning(&self) {

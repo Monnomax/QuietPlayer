@@ -81,6 +81,14 @@ impl InfoBox {
         self.artist_album.set_text(artist_album);
     }
 
+    pub fn set_remaining_mode(&self, show_remaining: bool) {
+        self.timecodes.set_remaining_mode(show_remaining);
+    }
+
+    pub fn remaining_mode(&self) -> bool {
+        self.timecodes.remaining_mode()
+    }
+
     pub fn update(&self, snapshot: &PlaybackSnapshot) {
         self.timecodes.update(snapshot);
         self.progress.update(snapshot);

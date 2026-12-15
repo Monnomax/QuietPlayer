@@ -10,6 +10,7 @@ use adw::glib;
 use adw::prelude::*;
 use adw::{gtk, Application, ApplicationWindow};
 
+use crate::app_state::AppState;
 use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
 use crate::media::library::{library_sources_modified, scan_library_sources, TrackInfo};
@@ -28,7 +29,12 @@ pub fn run() -> glib::ExitCode {
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
 
+    let app_state = Rc::new(RefCell::new(AppState::load()));
     let controller = Rc::new(PlaybackController::default());
+    {
+        let state = app_state.borrow();
+        controller.restore_modes(state.shuffle_enabled, state.repeat_mode);
+    }
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
 
     app.connect_startup(|_| {
@@ -39,16 +45,28 @@ pub fn run() -> glib::ExitCode {
     {
         let controller = Rc::clone(&controller);
         let main_bar_slot = Rc::clone(&main_bar_slot);
+        let app_state = Rc::clone(&app_state);
         app.connect_activate(move |app| {
-            show_window(app, Rc::clone(&controller), Rc::clone(&main_bar_slot));
+            show_window(
+                app,
+                Rc::clone(&controller),
+                Rc::clone(&main_bar_slot),
+                Rc::clone(&app_state),
+            );
         });
     }
 
     {
         let controller = Rc::clone(&controller);
         let main_bar_slot = Rc::clone(&main_bar_slot);
+        let app_state = Rc::clone(&app_state);
         app.connect_open(move |app, files, _hint| {
-            show_window(app, Rc::clone(&controller), Rc::clone(&main_bar_slot));
+            show_window(
+                app,
+                Rc::clone(&controller),
+                Rc::clone(&main_bar_slot),
+                Rc::clone(&app_state),
+            );
 
             let Some(file) = files.first() else {
                 return;
@@ -91,6 +109,59 @@ fn open_track(
                 main_bar.update(&controller.snapshot());
             }
         }
+    }
+}
+
+fn restore_track(
+    controller: &PlaybackController,
+    main_bar_slot: &Rc<RefCell<Option<MainBar>>>,
+    path: &Path,
+    position_ms: u64,
+) {
+    let metadata = read_track_metadata(path);
+    let artwork_path = extract_album_art(path);
+
+    match controller.restore_track(path, Duration::from_millis(position_ms)) {
+        Ok(()) => {
+            if let Some(main_bar) = main_bar_slot.borrow().as_ref() {
+                main_bar.set_track_info(
+                    &metadata.title,
+                    &metadata.artist_album,
+                    artwork_path.as_deref(),
+                );
+                main_bar.update(&controller.snapshot());
+            }
+        }
+        Err(error) => {
+            eprintln!(
+                "Quiet Player: could not restore '{}': {error}",
+                path.display()
+            );
+            if let Some(main_bar) = main_bar_slot.borrow().as_ref() {
+                main_bar.clear_track_info();
+                main_bar.update(&controller.snapshot());
+            }
+        }
+    }
+}
+
+fn persist_app_state(
+    app_state: &Rc<RefCell<AppState>>,
+    controller: &PlaybackController,
+    main_bar: &MainBar,
+    track_list: &TrackList,
+) {
+    let snapshot = controller.snapshot();
+    app_state.borrow_mut().capture(
+        snapshot.shuffle_enabled,
+        snapshot.repeat_mode,
+        main_bar.remaining_mode(),
+        track_list.sort_state(),
+        controller.current_path(),
+        snapshot.position,
+    );
+    if let Err(error) = app_state.borrow().save() {
+        eprintln!("Quiet Player: не вдалося зберегти стан програми: {error}");
     }
 }
 
@@ -143,6 +214,7 @@ fn show_window(
     app: &Application,
     controller: Rc<PlaybackController>,
     main_bar_slot: Rc<RefCell<Option<MainBar>>>,
+    app_state: Rc<RefCell<AppState>>,
 ) {
     if let Some(window) = app
         .windows()
@@ -220,19 +292,36 @@ fn show_window(
         on_next_track,
         on_stop,
     );
+    main_bar.set_remaining_mode(app_state.borrow().right_timecode_remaining);
+    main_bar.install_window_interactions(&window);
     root.append(main_bar.widget());
     *main_bar_slot.borrow_mut() = Some(main_bar.clone());
+
+    // Restore the previous track after the UI exists. It is deliberately paused.
+    if controller.current_path().is_none() {
+        let (last_track, last_position_ms) = {
+            let state = app_state.borrow();
+            (state.last_track.clone(), state.last_position_ms)
+        };
+        if let Some(path) = last_track.filter(|path| path.is_file()) {
+            restore_track(&controller, &main_bar_slot, &path, last_position_ms);
+        }
+    }
 
     // The track list occupies all space between MainBar and ToolBar.
     let controller_for_track_list = Rc::clone(&controller);
     let main_bar_slot_for_track_list = Rc::clone(&main_bar_slot);
-    let track_list = TrackList::new(move |path| {
-        open_track(
-            &controller_for_track_list,
-            &main_bar_slot_for_track_list,
-            &path,
-        );
-    });
+    let initial_sort_state = app_state.borrow().sort_state();
+    let track_list = TrackList::new(
+        move |path| {
+            open_track(
+                &controller_for_track_list,
+                &main_bar_slot_for_track_list,
+                &path,
+            );
+        },
+        initial_sort_state,
+    );
     root.append(track_list.widget());
     track_list.set_scanning();
     let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
@@ -364,8 +453,37 @@ fn show_window(
         glib::ControlFlow::Continue
     });
 
+    // Persist the complete application state periodically, including playback position.
+    let weak_window_for_state = window.downgrade();
+    let app_state_for_timer = Rc::clone(&app_state);
+    let controller_for_state_timer = Rc::clone(&controller);
+    let main_bar_for_state_timer = main_bar.clone();
+    let track_list_for_state_timer = track_list.clone();
+    glib::timeout_add_local(Duration::from_secs(1), move || {
+        if weak_window_for_state.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        persist_app_state(
+            &app_state_for_timer,
+            &controller_for_state_timer,
+            &main_bar_for_state_timer,
+            &track_list_for_state_timer,
+        );
+        glib::ControlFlow::Continue
+    });
+
     let bar_slot_for_close = Rc::clone(&main_bar_slot);
+    let app_state_for_close = Rc::clone(&app_state);
+    let controller_for_close = Rc::clone(&controller);
+    let main_bar_for_close = main_bar.clone();
+    let track_list_for_close = track_list.clone();
     window.connect_close_request(move |_| {
+        persist_app_state(
+            &app_state_for_close,
+            &controller_for_close,
+            &main_bar_for_close,
+            &track_list_for_close,
+        );
         bar_slot_for_close.borrow_mut().take();
         glib::Propagation::Proceed
     });

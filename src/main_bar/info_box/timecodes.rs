@@ -56,6 +56,7 @@ impl Timecodes {
         total.set_xalign(1.0);
         total.add_css_class("quiet-player-info-details");
         total.set_cursor_from_name(Some("pointer"));
+        total.add_css_class("quiet-player-clickable-timecode");
         crate::tooltips::set_tooltip_text(&total, Some("Клацніть, щоб показати час до завершення"));
 
         let remaining_mode = Rc::new(Cell::new(false));
@@ -89,6 +90,22 @@ impl Timecodes {
 
     pub fn widget(&self) -> &gtk::Overlay {
         &self.root
+    }
+
+    pub fn set_remaining_mode(&self, show_remaining: bool) {
+        self.remaining_mode.set(show_remaining);
+        crate::tooltips::set_tooltip_text(
+            &self.total,
+            Some(if show_remaining {
+                "Клацніть, щоб показати загальну тривалість"
+            } else {
+                "Клацніть, щоб показати час до завершення"
+            }),
+        );
+    }
+
+    pub fn remaining_mode(&self) -> bool {
+        self.remaining_mode.get()
     }
 
     pub fn metadata_label(&self) -> &gtk::Label {

@@ -1,4 +1,5 @@
 mod app;
+mod app_state;
 mod main_bar;
 mod media;
 mod playback;
