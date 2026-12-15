@@ -76,11 +76,8 @@ impl TrackList {
     pub fn install_css() {
         let provider = gtk::CssProvider::new();
         provider.load_from_data(
-            r#".quiet-player-column-header {
-    background-color: #29292d;
-}
-.quiet-player-column-header label {
-    color: #b8b8bf;
+            r#".quiet-player-column-header label {
+    color: rgba(160, 160, 160, 1);
     font-size: 0.85em;
     font-weight: 600;
 }
@@ -88,14 +85,14 @@ impl TrackList {
     background-color: transparent;
 }
 .quiet-player-track-row {
-    min-height: 42px;
+    min-height: 30px;
     border-bottom: 1px solid rgba(174, 168, 176, 0.12);
 }
 .quiet-player-track-row:hover {
     background-color: rgba(174, 168, 176, 0.08);
 }
 .quiet-player-empty-hint {
-    color: #85858d;
+    color: rgba(133, 133, 141, 1);
     font-size: 0.95em;
 }"#,
         );
@@ -139,34 +136,36 @@ impl TrackList {
 
         self.empty_hint.set_visible(false);
 
-        let settings = gtk::Settings::default();
-        let double_click_time = settings
-            .as_ref()
-            .map(|settings| settings.gtk_double_click_time())
-            .unwrap_or(400)
-            .max(1) as u64;
-        let double_click_distance = settings
-            .map(|settings| settings.gtk_double_click_distance())
-            .unwrap_or(5)
-            .max(1) as f64;
-
         for track in tracks {
+            let row = gtk::ListBoxRow::new();
+            // GtkListBox has its own click gesture. Claim the first press here so
+            // that its gesture cannot cancel this double-click sequence.
+            row.set_activatable(false);
+            let row_for_click = row.downgrade();
+            let list_box_for_click = self.list_box.downgrade();
+
             let row_path = track.path.clone();
             let activate_track = Rc::clone(&self.on_track_activated);
 
             let click = gtk::GestureClick::new();
             click.set_button(gtk::gdk::BUTTON_PRIMARY);
             click.set_propagation_phase(gtk::PropagationPhase::Capture);
-            click.connect_pressed(move |_gesture, press_count, _x, _y| {
-                // GTK itself tracks click sequences; activate exactly on the second press.
+            click.connect_pressed(move |gesture, press_count, _x, _y| {
+                // Keep the complete click sequence in this controller.
+                let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
+
+                // Claiming the gesture bypasses GtkListBox's internal selection handler,
+                // so preserve normal single-click selection explicitly.
+                if let (Some(row), Some(list_box)) =
+                    (row_for_click.upgrade(), list_box_for_click.upgrade())
+                {
+                    list_box.select_row(Some(&row));
+                }
+
                 if press_count == 2 {
                     activate_track(row_path.clone());
                 }
             });
-
-            let row = gtk::ListBoxRow::new();
-            // Keep selection, but prevent GtkListBox from running a second activation handler.
-            row.set_activatable(false);
             row.add_controller(click);
             row.add_css_class("quiet-player-track-row");
             let file_path = track.path.to_string_lossy();
@@ -178,7 +177,7 @@ impl TrackList {
             grid.set_column_spacing(18);
             grid.set_margin_start(18);
             grid.set_margin_end(18);
-            grid.set_size_request(-1, 42);
+            grid.set_size_request(-1, 30);
 
             let title = cell_label(&track.title, 340, true, false);
             let artist = cell_label(&track.artist, 220, true, false);
@@ -207,6 +206,6 @@ fn cell_label(text: &str, minimum_width: i32, expand: bool, right_align: bool) -
     label.set_hexpand(expand);
     label.set_single_line_mode(true);
     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    label.set_size_request(minimum_width, 42);
+    label.set_size_request(minimum_width, 30);
     label
 }

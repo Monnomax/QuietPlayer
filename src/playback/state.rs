@@ -56,6 +56,8 @@ pub(crate) struct PlaybackState {
     pub(crate) paused: bool,
     pub(crate) shuffle_enabled: bool,
     pub(crate) repeat_mode: RepeatMode,
+    pub(crate) finished_reported: bool,
+    pub(crate) finished_event_pending: bool,
 }
 
 impl Default for PlaybackState {
@@ -66,6 +68,8 @@ impl Default for PlaybackState {
             paused: false,
             shuffle_enabled: false,
             repeat_mode: RepeatMode::Off,
+            finished_reported: false,
+            finished_event_pending: false,
         }
     }
 }

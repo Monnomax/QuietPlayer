@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
 use crate::media::library::{library_sources_modified, scan_library_sources, TrackInfo};
 use crate::media::metadata::read_track_metadata;
-use crate::playback::PlaybackController;
+use crate::playback::{PlaybackController, RepeatMode};
 use crate::settings::SettingsWindow;
 use crate::tool_bar::ToolBar;
 use crate::track_list::TrackList;
@@ -94,6 +94,26 @@ fn open_track(
     }
 }
 
+fn next_track_path(queue: &[PathBuf], finished: &Path, repeat_mode: RepeatMode) -> Option<PathBuf> {
+    if let Some(index) = queue.iter().position(|path| path == finished) {
+        if let Some(next) = queue.get(index + 1) {
+            return Some(next.clone());
+        }
+        if repeat_mode == RepeatMode::All {
+            return queue.first().cloned();
+        }
+        return None;
+    }
+
+    // A file opened from outside the library has no following queue item.
+    // Preserve the previous Repeat All behavior for such a standalone file.
+    if repeat_mode == RepeatMode::All {
+        Some(finished.to_path_buf())
+    } else {
+        None
+    }
+}
+
 fn start_library_scan(result: Arc<Mutex<Option<Vec<TrackInfo>>>>) {
     std::thread::spawn(move || {
         let tracks = scan_library_sources();
@@ -146,6 +166,8 @@ fn show_window(
     root.append(track_list.widget());
     track_list.set_scanning();
     let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
+    // None means the initial scan or a requested rescan has not finished yet.
+    let track_queue = Rc::new(RefCell::new(None::<Vec<PathBuf>>));
     start_library_scan(Arc::clone(&pending_tracks));
 
     let settings_window = SettingsWindow::new(app, &window);
@@ -202,6 +224,7 @@ fn show_window(
     let weak_window_for_scan = window.downgrade();
     let track_list_for_scan = track_list.clone();
     let pending_tracks_for_scan = Arc::clone(&pending_tracks);
+    let track_queue_for_scan = Rc::clone(&track_queue);
     let mut last_sources_modified = library_sources_modified();
     let mut scan_in_progress = true;
     let mut rescan_requested = false;
@@ -215,6 +238,8 @@ fn show_window(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(tracks) = completed_tracks {
+            let queue_paths = tracks.iter().map(|track| track.path.clone()).collect();
+            *track_queue_for_scan.borrow_mut() = Some(queue_paths);
             track_list_for_scan.set_tracks(&tracks);
             scan_in_progress = false;
 
@@ -229,6 +254,7 @@ fn show_window(
         let current_sources_modified = library_sources_modified();
         if current_sources_modified != last_sources_modified {
             last_sources_modified = current_sources_modified;
+            *track_queue_for_scan.borrow_mut() = None;
             if scan_in_progress {
                 rescan_requested = true;
             } else {
@@ -245,12 +271,27 @@ fn show_window(
     let weak_window = window.downgrade();
     let bar_for_timer = main_bar.clone();
     let controller_for_timer = Rc::clone(&controller);
+    let track_queue_for_timer = Rc::clone(&track_queue);
+    let main_bar_slot_for_timer = Rc::clone(&main_bar_slot);
     glib::timeout_add_local(Duration::from_millis(150), move || {
         if weak_window.upgrade().is_none() {
             return glib::ControlFlow::Break;
         }
         let snapshot = controller_for_timer.tick();
         bar_for_timer.update(&snapshot);
+
+        // Do not consume the completion event until the current library scan is ready.
+        let queue_snapshot = track_queue_for_timer.borrow().clone();
+        if let Some(queue) = queue_snapshot {
+            if let Some(finished_path) = controller_for_timer.take_finished_track() {
+                if let Some(next_path) =
+                    next_track_path(&queue, &finished_path, snapshot.repeat_mode)
+                {
+                    open_track(&controller_for_timer, &main_bar_slot_for_timer, &next_path);
+                }
+            }
+        }
+
         glib::ControlFlow::Continue
     });
 

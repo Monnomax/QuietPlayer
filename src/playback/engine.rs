@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rodio::Source;
@@ -56,6 +56,8 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
     }
 
     state.paused = paused;
+    state.finished_reported = false;
+    state.finished_event_pending = false;
     Ok(())
 }
 
@@ -97,6 +99,8 @@ impl PlaybackController {
             state.playback = None;
             state.current_path = Some(path.to_path_buf());
             state.paused = false;
+            state.finished_reported = false;
+            state.finished_event_pending = false;
         }
 
         match start_playback(path) {
@@ -200,27 +204,45 @@ impl PlaybackController {
         seek_to_position(&mut state, target);
     }
 
-    /// Called by the UI timer. Handles repeat and returns one consistent state snapshot.
+    /// Called by the UI timer. Detects a completed track and handles Repeat One.
+    /// Repeat All is advanced by the application using the current library order.
     pub fn tick(&self) -> PlaybackSnapshot {
         {
             let mut state = self.state.borrow_mut();
-            let should_repeat = state.repeat_mode != RepeatMode::Off
-                && !state.paused
+            let track_finished = !state.paused
                 && state
                     .playback
                     .as_ref()
                     .map(|playback| playback.player.empty())
                     .unwrap_or(false);
 
-            if should_repeat {
-                if let Err(error) = restart_current_track(&mut state, false) {
-                    eprintln!("Quiet Player: repeat failed: {error}");
-                    state.repeat_mode = RepeatMode::Off;
-                    state.paused = true;
+            if track_finished && !state.finished_reported {
+                if state.repeat_mode == RepeatMode::One {
+                    if let Err(error) = restart_current_track(&mut state, false) {
+                        eprintln!("Quiet Player: repeat failed: {error}");
+                        state.repeat_mode = RepeatMode::Off;
+                        state.paused = true;
+                        state.finished_reported = true;
+                    }
+                } else {
+                    // Report completion once. Keep it pending until the UI has a scanned queue.
+                    state.finished_reported = true;
+                    state.finished_event_pending = true;
                 }
             }
         }
         self.snapshot()
+    }
+
+    /// Consume the completed track path once. The completion latch stays set until
+    /// another track is opened, preventing repeated advances while the player is empty.
+    pub fn take_finished_track(&self) -> Option<PathBuf> {
+        let mut state = self.state.borrow_mut();
+        if !state.finished_event_pending {
+            return None;
+        }
+        state.finished_event_pending = false;
+        state.current_path.clone()
     }
 
     pub fn snapshot(&self) -> PlaybackSnapshot {
