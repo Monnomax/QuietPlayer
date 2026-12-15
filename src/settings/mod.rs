@@ -1,5 +1,7 @@
 mod library;
 
+use std::rc::Rc;
+
 use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
@@ -13,7 +15,12 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn new(app: &Application, parent: &adw::ApplicationWindow) -> Self {
+    pub fn new(
+        app: &Application,
+        parent: &adw::ApplicationWindow,
+        auto_column_width_enabled: bool,
+        on_auto_column_width_changed: Rc<dyn Fn(bool)>,
+    ) -> Self {
         let window = PreferencesWindow::new();
         window.set_title(Some("Налаштування"));
         window.set_application(Some(app));
@@ -36,6 +43,26 @@ impl SettingsWindow {
         placeholder.set_subtitle("Структуру вікна підготовлено для наступних параметрів програми.");
         general_group.add(&placeholder);
         general_page.add(&general_group);
+        let column_width_group = adw::PreferencesGroup::new();
+        column_width_group.set_title("Список композицій");
+        column_width_group.set_description(Some("Керування шириною колонок у списку фонотеки."));
+
+        let auto_width_row = adw::ActionRow::new();
+        auto_width_row.set_title("Автоматична ширина колонок");
+        auto_width_row.set_subtitle(
+            "Рівномірно розподіляти ширину між видимими колонками; ручне перетягування меж вимикається.",
+        );
+        let auto_width_switch = gtk::Switch::new();
+        auto_width_switch.set_valign(gtk::Align::Center);
+        auto_width_switch.set_active(auto_column_width_enabled);
+        auto_width_row.add_suffix(&auto_width_switch);
+        auto_width_row.set_activatable_widget(Some(&auto_width_switch));
+        auto_width_switch.connect_active_notify(move |switch| {
+            on_auto_column_width_changed(switch.is_active());
+        });
+        column_width_group.add(&auto_width_row);
+        general_page.add(&column_width_group);
+
         let tooltips_group = adw::PreferencesGroup::new();
         tooltips_group.set_title("Підказки");
         tooltips_group.set_description(Some(

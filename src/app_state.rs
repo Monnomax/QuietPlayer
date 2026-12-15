@@ -16,6 +16,7 @@ pub struct AppState {
     pub shuffle_enabled: bool,
     pub repeat_mode: RepeatMode,
     pub right_timecode_remaining: bool,
+    pub auto_column_width: bool,
     pub sort_column: Option<String>,
     pub sort_ascending: bool,
     pub last_track: Option<PathBuf>,
@@ -28,6 +29,7 @@ impl Default for AppState {
             shuffle_enabled: false,
             repeat_mode: RepeatMode::Off,
             right_timecode_remaining: false,
+            auto_column_width: false,
             sort_column: None,
             sort_ascending: true,
             last_track: None,
@@ -73,6 +75,7 @@ impl AppState {
             repeat_mode,
             right_timecode_remaining: values.get("right_timecode_remaining").copied()
                 == Some("true"),
+            auto_column_width: values.get("auto_column_width").copied() == Some("true"),
             sort_column,
             sort_ascending: values.get("sort_ascending").copied() != Some("false"),
             last_track: values
@@ -128,9 +131,10 @@ impl AppState {
             .map(encode_path)
             .unwrap_or_else(|| "-".to_owned());
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nsort_column={sort_column}\nsort_ascending={}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nsort_column={sort_column}\nsort_ascending={}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
+            self.auto_column_width,
             self.sort_ascending,
             self.last_position_ms,
         );

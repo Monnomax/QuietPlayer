@@ -312,6 +312,7 @@ fn show_window(
     let controller_for_track_list = Rc::clone(&controller);
     let main_bar_slot_for_track_list = Rc::clone(&main_bar_slot);
     let initial_sort_state = app_state.borrow().sort_state();
+    let initial_auto_column_width = app_state.borrow().auto_column_width;
     let track_list = TrackList::new(
         move |path| {
             open_track(
@@ -321,6 +322,7 @@ fn show_window(
             );
         },
         initial_sort_state,
+        initial_auto_column_width,
     );
     root.append(track_list.widget());
     track_list.set_scanning();
@@ -328,7 +330,21 @@ fn show_window(
     // None means the initial scan or a requested rescan has not finished yet.
     start_library_scan(Arc::clone(&pending_tracks));
 
-    let settings_window = SettingsWindow::new(app, &window);
+    let track_list_for_settings = track_list.clone();
+    let app_state_for_settings = Rc::clone(&app_state);
+    let settings_window = SettingsWindow::new(
+        app,
+        &window,
+        track_list.auto_column_width_enabled(),
+        Rc::new(move |enabled| {
+            track_list_for_settings.set_auto_column_width_enabled(enabled);
+            let mut state = app_state_for_settings.borrow_mut();
+            state.auto_column_width = enabled;
+            if let Err(error) = state.save() {
+                eprintln!("Quiet Player: не вдалося зберегти режим автоматичної ширини: {error}");
+            }
+        }),
+    );
 
     let tool_bar = ToolBar::new();
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);

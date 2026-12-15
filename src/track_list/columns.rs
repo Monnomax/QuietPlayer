@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -379,6 +380,77 @@ pub const COLUMNS: &[ColumnSpec] = &[
         right_align: true,
     },
 ];
+
+pub const MIN_COLUMN_WIDTH: i32 = 60;
+pub const MAX_COLUMN_WIDTH: i32 = 900;
+
+/// Loads custom column widths. Missing or invalid entries use ColumnSpec defaults.
+pub fn load_column_widths() -> HashMap<String, i32> {
+    let Ok(contents) = fs::read_to_string(column_widths_file()) else {
+        return HashMap::new();
+    };
+
+    let mut widths = HashMap::new();
+    for line in contents.lines() {
+        let Some((id, value)) = line.split_once('=') else {
+            continue;
+        };
+        let id = id.trim();
+        let Ok(width) = value.trim().parse::<i32>() else {
+            continue;
+        };
+        if COLUMNS.iter().any(|column| column.id == id) {
+            widths.insert(
+                id.to_owned(),
+                width.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH),
+            );
+        }
+    }
+    widths
+}
+
+pub fn column_width(column: &ColumnSpec, widths: &HashMap<String, i32>) -> i32 {
+    widths
+        .get(column.id)
+        .copied()
+        .unwrap_or(column.width)
+        .max(MIN_COLUMN_WIDTH)
+}
+
+/// Saves widths in column-definition order using an atomic replacement.
+pub fn save_column_widths(widths: &HashMap<String, i32>) -> io::Result<()> {
+    let file = column_widths_file();
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut contents = String::new();
+    for column in COLUMNS {
+        if let Some(width) = widths.get(column.id) {
+            contents.push_str(&format!(
+                "{}={}\n",
+                column.id,
+                (*width).clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+            ));
+        }
+    }
+
+    let temporary = file.with_extension("txt.tmp");
+    fs::write(&temporary, contents)?;
+    if let Err(error) = fs::rename(&temporary, &file) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn column_widths_file() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("quiet-player").join("column-widths.txt")
+}
 
 pub fn default_visible_columns() -> Vec<String> {
     ["title", "artist", "album", "duration"]
