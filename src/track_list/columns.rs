@@ -1,0 +1,606 @@
+use std::cmp::Ordering;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::media::library::TrackInfo;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ColumnSpec {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub group: &'static str,
+    pub width: i32,
+    pub right_align: bool,
+}
+
+pub const GROUPS: &[&str] = &[
+    "Основні музичні теги",
+    "Розширені теги та авторство",
+    "Аудіо-характеристики",
+    "Файлова система",
+    "Бібліотека та статистика плеєра",
+];
+
+pub const COLUMNS: &[ColumnSpec] = &[
+    // Основні музичні теги
+    ColumnSpec {
+        id: "title",
+        label: "Назва (Title)",
+        group: "Основні музичні теги",
+        width: 340,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "artist",
+        label: "Виконавець (Artist)",
+        group: "Основні музичні теги",
+        width: 220,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "album_artist",
+        label: "Виконавець альбому (Album Artist)",
+        group: "Основні музичні теги",
+        width: 220,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "album",
+        label: "Альбом (Album)",
+        group: "Основні музичні теги",
+        width: 200,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "track_number",
+        label: "Номер треку (Track #)",
+        group: "Основні музичні теги",
+        width: 110,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "disc_number",
+        label: "Номер диска (Disc #)",
+        group: "Основні музичні теги",
+        width: 110,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "year_date",
+        label: "Рік / дата виходу (Year / Date)",
+        group: "Основні музичні теги",
+        width: 180,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "original_year",
+        label: "Оригінальний рік (Original Year)",
+        group: "Основні музичні теги",
+        width: 180,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "genre",
+        label: "Жанр (Genre)",
+        group: "Основні музичні теги",
+        width: 160,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "duration",
+        label: "Тривалість (Duration)",
+        group: "Основні музичні теги",
+        width: 110,
+        right_align: true,
+    },
+    // Розширені теги та авторство
+    ColumnSpec {
+        id: "composer",
+        label: "Композитор (Composer)",
+        group: "Розширені теги та авторство",
+        width: 200,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "lyricist",
+        label: "Автор тексту (Lyricist)",
+        group: "Розширені теги та авторство",
+        width: 200,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "conductor",
+        label: "Диригент / оркестр (Conductor / Performer)",
+        group: "Розширені теги та авторство",
+        width: 240,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "remixer",
+        label: "Реміксер (Remixer)",
+        group: "Розширені теги та авторство",
+        width: 180,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "producer",
+        label: "Продюсер (Producer)",
+        group: "Розширені теги та авторство",
+        width: 180,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "label",
+        label: "Лейбл / видавець (Label / Publisher)",
+        group: "Розширені теги та авторство",
+        width: 220,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "catalog_number",
+        label: "Каталожний номер (Catalog #)",
+        group: "Розширені теги та авторство",
+        width: 180,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "isrc",
+        label: "ISRC",
+        group: "Розширені теги та авторство",
+        width: 150,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "language",
+        label: "Мова (Language)",
+        group: "Розширені теги та авторство",
+        width: 140,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "mood",
+        label: "Настрій / теги (Mood / Grouping)",
+        group: "Розширені теги та авторство",
+        width: 220,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "compilation",
+        label: "Збірка (Compilation)",
+        group: "Розширені теги та авторство",
+        width: 150,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "comment",
+        label: "Коментар (Comment)",
+        group: "Розширені теги та авторство",
+        width: 240,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "lyrics",
+        label: "Наявність тексту (Lyrics)",
+        group: "Розширені теги та авторство",
+        width: 150,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "cover_art",
+        label: "Наявність обкладинки (Cover Art)",
+        group: "Розширені теги та авторство",
+        width: 180,
+        right_align: false,
+    },
+    // Аудіо-характеристики
+    ColumnSpec {
+        id: "format",
+        label: "Формат / кодек (Format / Codec)",
+        group: "Аудіо-характеристики",
+        width: 180,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "bitrate",
+        label: "Бітрейт (Bitrate)",
+        group: "Аудіо-характеристики",
+        width: 130,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "bitrate_mode",
+        label: "Режим бітрейту (Bitrate Mode)",
+        group: "Аудіо-характеристики",
+        width: 170,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "sample_rate",
+        label: "Частота дискретизації (Sample Rate)",
+        group: "Аудіо-характеристики",
+        width: 210,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "bit_depth",
+        label: "Бітова глибина (Bit Depth)",
+        group: "Аудіо-характеристики",
+        width: 170,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "channels",
+        label: "Канали (Channels)",
+        group: "Аудіо-характеристики",
+        width: 130,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "bpm",
+        label: "Темп (BPM)",
+        group: "Аудіо-характеристики",
+        width: 110,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "initial_key",
+        label: "Тональність (Initial Key)",
+        group: "Аудіо-характеристики",
+        width: 150,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "replaygain_track",
+        label: "ReplayGain (Track)",
+        group: "Аудіо-характеристики",
+        width: 160,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "replaygain_album",
+        label: "ReplayGain (Album)",
+        group: "Аудіо-характеристики",
+        width: 160,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "dynamic_range",
+        label: "Динамічний діапазон (DR)",
+        group: "Аудіо-характеристики",
+        width: 180,
+        right_align: true,
+    },
+    // Файлова система
+    ColumnSpec {
+        id: "file_name",
+        label: "Ім'я файлу (File Name)",
+        group: "Файлова система",
+        width: 240,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "extension",
+        label: "Розширення (Extension)",
+        group: "Файлова система",
+        width: 120,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "file_path",
+        label: "Шлях до файлу (File Path)",
+        group: "Файлова система",
+        width: 360,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "folder_name",
+        label: "Папка (Folder Name)",
+        group: "Файлова система",
+        width: 220,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "file_size",
+        label: "Розмір файлу (File Size)",
+        group: "Файлова система",
+        width: 140,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "date_created",
+        label: "Дата створення (Date Created)",
+        group: "Файлова система",
+        width: 190,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "date_modified",
+        label: "Дата зміни (Date Modified)",
+        group: "Файлова система",
+        width: 190,
+        right_align: false,
+    },
+    // Бібліотека та статистика плеєра
+    ColumnSpec {
+        id: "playback_status",
+        label: "Статус відтворення (Playing / Queue)",
+        group: "Бібліотека та статистика плеєра",
+        width: 220,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "rating",
+        label: "Рейтинг (Rating)",
+        group: "Бібліотека та статистика плеєра",
+        width: 120,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "favorite",
+        label: "Улюблене (Favorite / Loved)",
+        group: "Бібліотека та статистика плеєра",
+        width: 170,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "play_count",
+        label: "Кількість відтворень (Play Count)",
+        group: "Бібліотека та статистика плеєра",
+        width: 200,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "skip_count",
+        label: "Кількість пропусків (Skip Count)",
+        group: "Бібліотека та статистика плеєра",
+        width: 200,
+        right_align: true,
+    },
+    ColumnSpec {
+        id: "last_played",
+        label: "Останнє відтворення (Last Played)",
+        group: "Бібліотека та статистика плеєра",
+        width: 220,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "date_added",
+        label: "Дата додавання (Date Added)",
+        group: "Бібліотека та статистика плеєра",
+        width: 190,
+        right_align: false,
+    },
+    ColumnSpec {
+        id: "playlist_index",
+        label: "Номер у плейлисті (# / Index)",
+        group: "Бібліотека та статистика плеєра",
+        width: 170,
+        right_align: true,
+    },
+];
+
+pub fn default_visible_columns() -> Vec<String> {
+    ["title", "artist", "album", "duration"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn load_visible_columns() -> Vec<String> {
+    let Ok(contents) = fs::read_to_string(columns_file()) else {
+        return default_visible_columns();
+    };
+
+    // The file contains borrowed &str values; keep the destination type explicit
+    // so Rust can infer the collection before the first push.
+    let mut visible: Vec<String> = Vec::new();
+    for id in contents
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if COLUMNS.iter().any(|column| column.id == id)
+            && !visible.iter().any(|existing| existing.as_str() == id)
+        {
+            visible.push(id.to_owned());
+        }
+    }
+
+    if visible.is_empty() {
+        default_visible_columns()
+    } else {
+        sort_visible_columns(&mut visible);
+        visible
+    }
+}
+
+pub fn save_visible_columns(visible: &[String]) -> io::Result<()> {
+    let file = columns_file();
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(file, visible.join("\n"))
+}
+
+pub fn sort_visible_columns(visible: &mut Vec<String>) {
+    visible.sort_by_key(|id| {
+        COLUMNS
+            .iter()
+            .position(|column| column.id == id.as_str())
+            .unwrap_or(usize::MAX)
+    });
+}
+
+pub fn visible_specs(visible: &[String]) -> Vec<&'static ColumnSpec> {
+    COLUMNS
+        .iter()
+        .filter(|column| visible.iter().any(|id| id.as_str() == column.id))
+        .collect()
+}
+
+pub fn column_value(track: &TrackInfo, id: &str) -> String {
+    match id {
+        "title" => track.title.clone(),
+        "artist" => track.artist.clone(),
+        "album" => track.album.clone(),
+        "duration" => track.duration.clone(),
+        "file_name" => track
+            .path
+            .file_name()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        "extension" => track
+            .path
+            .extension()
+            .map(|value| format!(".{}", value.to_string_lossy()))
+            .unwrap_or_default(),
+        "file_path" => display_path(&track.path),
+        "folder_name" => track
+            .path
+            .parent()
+            .and_then(Path::file_name)
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        "file_size" => fs::metadata(&track.path)
+            .map(|metadata| format_file_size(metadata.len()))
+            .unwrap_or_else(|_| "—".to_owned()),
+        "format" => track
+            .path
+            .extension()
+            .map(|value| value.to_string_lossy().to_ascii_uppercase())
+            .unwrap_or_else(|| "—".to_owned()),
+        // These columns are registered now; their tag/statistic collectors will be
+        // connected incrementally. A dash makes unavailable data explicit.
+        _ => "—".to_owned(),
+    }
+}
+
+pub fn compare_tracks(left: &TrackInfo, right: &TrackInfo, id: &str) -> Ordering {
+    match id {
+        "duration" => match (
+            parse_duration(&left.duration),
+            parse_duration(&right.duration),
+        ) {
+            (Some(left), Some(right)) => left.cmp(&right),
+            _ => natural_cmp(&column_value(left, id), &column_value(right, id)),
+        },
+        "file_size" => match (
+            fs::metadata(&left.path).map(|metadata| metadata.len()),
+            fs::metadata(&right.path).map(|metadata| metadata.len()),
+        ) {
+            (Ok(left), Ok(right)) => left.cmp(&right),
+            _ => natural_cmp(&column_value(left, id), &column_value(right, id)),
+        },
+        _ => natural_cmp(&column_value(left, id), &column_value(right, id)),
+    }
+}
+
+fn parse_duration(value: &str) -> Option<u64> {
+    let mut total = 0_u64;
+    let mut parts = value.split(':').peekable();
+    while let Some(part) = parts.next() {
+        total = total
+            .checked_mul(60)?
+            .checked_add(part.parse::<u64>().ok()?)?;
+    }
+    Some(total)
+}
+
+fn natural_cmp(left: &str, right: &str) -> Ordering {
+    let left = left.to_lowercase();
+    let right = right.to_lowercase();
+    let left_bytes = left.as_bytes();
+    let right_bytes = right.as_bytes();
+    let (mut left_index, mut right_index) = (0, 0);
+
+    while left_index < left_bytes.len() && right_index < right_bytes.len() {
+        if left_bytes[left_index].is_ascii_digit() && right_bytes[right_index].is_ascii_digit() {
+            let left_start = left_index;
+            let right_start = right_index;
+            while left_index < left_bytes.len() && left_bytes[left_index].is_ascii_digit() {
+                left_index += 1;
+            }
+            while right_index < right_bytes.len() && right_bytes[right_index].is_ascii_digit() {
+                right_index += 1;
+            }
+
+            let left_digits = &left[left_start..left_index];
+            let right_digits = &right[right_start..right_index];
+            let left_significant = left_digits.trim_start_matches('0');
+            let right_significant = right_digits.trim_start_matches('0');
+
+            let numeric_order = left_significant
+                .len()
+                .cmp(&right_significant.len())
+                .then_with(|| left_significant.cmp(right_significant));
+            if numeric_order != Ordering::Equal {
+                return numeric_order;
+            }
+
+            let leading_zero_order = left_digits.len().cmp(&right_digits.len());
+            if leading_zero_order != Ordering::Equal {
+                return leading_zero_order;
+            }
+            continue;
+        }
+
+        let left_char = left[left_index..]
+            .chars()
+            .next()
+            .expect("valid UTF-8 boundary");
+        let right_char = right[right_index..]
+            .chars()
+            .next()
+            .expect("valid UTF-8 boundary");
+        let character_order = left_char.cmp(&right_char);
+        if character_order != Ordering::Equal {
+            return character_order;
+        }
+        left_index += left_char.len_utf8();
+        right_index += right_char.len_utf8();
+    }
+
+    match (
+        left_index < left_bytes.len(),
+        right_index < right_bytes.len(),
+    ) {
+        (false, false) => Ordering::Equal,
+        (false, true) => Ordering::Less,
+        (true, false) => Ordering::Greater,
+        (true, true) => Ordering::Equal,
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        if let Ok(relative) = path.strip_prefix(&home) {
+            return format!("~/{}", relative.display());
+        }
+    }
+    path.to_string_lossy().into_owned()
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let value = bytes as f64;
+    if value >= GB {
+        format!("{:.2} GB", value / GB)
+    } else if value >= MB {
+        format!("{:.1} MB", value / MB)
+    } else if value >= KB {
+        format!("{:.0} KB", value / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn columns_file() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("quiet-player").join("visible-columns.txt")
+}

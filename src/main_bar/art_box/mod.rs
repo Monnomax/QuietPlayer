@@ -34,7 +34,7 @@ impl ArtBox {
         picture.set_can_shrink(true);
         picture.set_content_fit(gtk::ContentFit::Cover);
         picture.set_cursor_from_name(Some("pointer"));
-        picture.set_tooltip_text(Some("Відкрити оригінальну обкладинку"));
+        crate::tooltips::set_tooltip_text(&picture, Some("Відкрити оригінальну обкладинку"));
         root.append(&picture);
 
         let original_path: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));

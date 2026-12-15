@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,7 +16,17 @@ fn create_player(
     paused: bool,
 ) -> Result<(rodio::Player, Option<Duration>), Box<dyn Error>> {
     let file = File::open(path)?;
-    let decoder = rodio::Decoder::try_from(file)?;
+    // Both branches use BufReader<File>, so their Decoder types match.
+    // M4A/MP4 gets an explicit container hint; other formats keep auto-detection.
+    let reader = BufReader::new(file);
+    let decoder = match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension)
+            if extension.eq_ignore_ascii_case("m4a") || extension.eq_ignore_ascii_case("mp4") =>
+        {
+            rodio::Decoder::new_mp4(reader)?
+        }
+        _ => rodio::Decoder::try_from(reader)?,
+    };
     let duration = decoder.total_duration();
 
     let player = rodio::Player::connect_new(output.mixer());

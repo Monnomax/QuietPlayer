@@ -56,7 +56,7 @@ impl Timecodes {
         total.set_xalign(1.0);
         total.add_css_class("quiet-player-info-details");
         total.set_cursor_from_name(Some("pointer"));
-        total.set_tooltip_text(Some("Клацніть, щоб показати час до завершення"));
+        crate::tooltips::set_tooltip_text(&total, Some("Клацніть, щоб показати час до завершення"));
 
         let remaining_mode = Rc::new(Cell::new(false));
         let click = gtk::GestureClick::new();
@@ -66,11 +66,14 @@ impl Timecodes {
         click.connect_pressed(move |_, _, _, _| {
             let show_remaining = !mode_for_click.get();
             mode_for_click.set(show_remaining);
-            total_for_click.set_tooltip_text(Some(if show_remaining {
-                "Клацніть, щоб показати загальну тривалість"
-            } else {
-                "Клацніть, щоб показати час до завершення"
-            }));
+            crate::tooltips::set_tooltip_text(
+                &total_for_click,
+                Some(if show_remaining {
+                    "Клацніть, щоб показати загальну тривалість"
+                } else {
+                    "Клацніть, щоб показати час до завершення"
+                }),
+            );
         });
         total.add_controller(click);
         root.add_overlay(&total);

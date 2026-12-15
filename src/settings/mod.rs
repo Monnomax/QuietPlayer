@@ -1,6 +1,7 @@
 mod library;
 
 use adw::glib;
+use adw::gtk;
 use adw::prelude::*;
 use adw::{Application, PreferencesPage, PreferencesWindow};
 
@@ -35,6 +36,24 @@ impl SettingsWindow {
         placeholder.set_subtitle("Структуру вікна підготовлено для наступних параметрів програми.");
         general_group.add(&placeholder);
         general_page.add(&general_group);
+        let tooltips_group = adw::PreferencesGroup::new();
+        tooltips_group.set_title("Підказки");
+        tooltips_group.set_description(Some(
+            "Керування підказками, які з’являються при наведенні курсору.",
+        ));
+
+        let tooltips_row = adw::ActionRow::new();
+        tooltips_row.set_title("Показувати підказки");
+        let tooltips_switch = gtk::Switch::new();
+        tooltips_switch.set_valign(gtk::Align::Center);
+        tooltips_switch.set_active(crate::tooltips::is_enabled());
+        tooltips_row.add_suffix(&tooltips_switch);
+        tooltips_row.set_activatable_widget(Some(&tooltips_switch));
+        tooltips_switch.connect_active_notify(|switch| {
+            crate::tooltips::set_enabled(switch.is_active());
+        });
+        tooltips_group.add(&tooltips_row);
+        general_page.add(&tooltips_group);
         window.add(&general_page);
 
         let library_page = build_library_page(&window);

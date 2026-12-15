@@ -248,10 +248,10 @@ fn show_window(
 
     let settings_button = gtk::Button::builder()
         .icon_name("application-menu-symbolic")
-        .tooltip_text("Налаштування")
         .has_frame(false)
         .focusable(false)
         .build();
+    crate::tooltips::set_tooltip_text(&settings_button, Some("Налаштування"));
     settings_button.add_css_class("flat");
     settings_button.set_size_request(40, 40);
     settings_button.set_margin_end(8);

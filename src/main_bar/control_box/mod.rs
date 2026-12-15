@@ -26,12 +26,12 @@ pub struct ControlBox {
 fn icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .icon_name(icon_name)
-        .tooltip_text(tooltip)
         .has_frame(false)
         .focusable(false)
         .hexpand(true)
         .vexpand(true)
         .build();
+    crate::tooltips::set_tooltip_text(&button, Some(tooltip));
     button.add_css_class("flat");
     button.set_size_request(60, 60);
     button
@@ -128,8 +128,7 @@ impl ControlBox {
         self.next.set_sensitive(snapshot.has_track);
 
         self.repeat.set_icon_name(snapshot.repeat_mode.icon_name());
-        self.repeat
-            .set_tooltip_text(Some(snapshot.repeat_mode.tooltip()));
+        crate::tooltips::set_tooltip_text(&self.repeat, Some(snapshot.repeat_mode.tooltip()));
         if snapshot.repeat_mode == crate::playback::RepeatMode::Off {
             self.repeat.remove_css_class("suggested-action");
         } else {
@@ -139,13 +138,17 @@ impl ControlBox {
         if snapshot.shuffle_enabled {
             self.shuffle.set_icon_name(ICON_SHUFFLE);
             self.shuffle.add_css_class("suggested-action");
-            self.shuffle
-                .set_tooltip_text(Some("Випадкове відтворення увімкнено"));
+            crate::tooltips::set_tooltip_text(
+                &self.shuffle,
+                Some("Випадкове відтворення увімкнено"),
+            );
         } else {
             self.shuffle.set_icon_name(ICON_SHUFFLE_OFF);
             self.shuffle.remove_css_class("suggested-action");
-            self.shuffle
-                .set_tooltip_text(Some("Увімкнути випадкове відтворення"));
+            crate::tooltips::set_tooltip_text(
+                &self.shuffle,
+                Some("Увімкнути випадкове відтворення"),
+            );
         }
     }
 }

@@ -25,11 +25,11 @@ pub(super) fn build_library_page(parent: &adw::PreferencesWindow) -> Preferences
 
     let add_button = gtk::Button::builder()
         .icon_name("list-add-symbolic")
-        .tooltip_text("Додати теку")
         .has_frame(false)
         .focusable(false)
         .valign(gtk::Align::Center)
         .build();
+    crate::tooltips::set_tooltip_text(&add_button, Some("Додати теку"));
     add_button.add_css_class("flat");
     add_button.set_size_request(40, 40);
     add_row.add_suffix(&add_button);
@@ -104,11 +104,11 @@ fn append_source_row(group: &PreferencesGroup, path: PathBuf, sources: Rc<RefCel
 
     let remove_button = gtk::Button::builder()
         .icon_name("list-remove-symbolic")
-        .tooltip_text("Видалити джерело")
         .has_frame(false)
         .focusable(false)
         .valign(gtk::Align::Center)
         .build();
+    crate::tooltips::set_tooltip_text(&remove_button, Some("Видалити джерело"));
     remove_button.add_css_class("flat");
     remove_button.set_size_request(40, 40);
     row.add_suffix(&remove_button);

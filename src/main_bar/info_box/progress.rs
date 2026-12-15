@@ -22,9 +22,10 @@ impl TrackProgress {
         bar.add_css_class("quiet-player-progress");
         bar.set_can_target(true);
         bar.set_cursor_from_name(Some("pointer"));
-        bar.set_tooltip_text(Some(
-            "Клік — перейти до позиції · Коліщатко — перемотування на 5 секунд",
-        ));
+        crate::tooltips::set_tooltip_text(
+            &bar,
+            Some("Клік — перейти до позиції · Коліщатко — перемотування на 5 секунд"),
+        );
 
         let click = gtk::GestureClick::new();
         click.set_button(gtk::gdk::BUTTON_PRIMARY);

@@ -4,6 +4,7 @@ mod media;
 mod playback;
 mod settings;
 mod tool_bar;
+mod tooltips;
 mod track_list;
 
 fn main() -> adw::glib::ExitCode {
