@@ -1,5 +1,8 @@
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
+use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
 
@@ -7,6 +10,8 @@ use crate::playback::{
     PlaybackController, PlaybackSnapshot, ICON_NEXT, ICON_PAUSE, ICON_PLAY, ICON_PREVIOUS,
     ICON_REPEAT_OFF, ICON_SHUFFLE,
 };
+
+const ICON_SHUFFLE_OFF: &str = "media-playlist-no-shuffle-symbolic";
 
 #[derive(Clone)]
 pub struct ControlBox {
@@ -33,17 +38,28 @@ fn icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
 }
 
 impl ControlBox {
-    pub fn new(controller: Rc<PlaybackController>) -> Self {
+    pub fn new(
+        controller: Rc<PlaybackController>,
+        on_previous_track: Rc<dyn Fn()>,
+        on_next_track: Rc<dyn Fn()>,
+        on_stop: Rc<dyn Fn()>,
+    ) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         root.set_size_request(330, 60);
         root.set_hexpand(false);
         root.set_vexpand(false);
         root.set_homogeneous(false);
 
-        let shuffle = icon_button(ICON_SHUFFLE, "Увімкнути випадкове відтворення");
-        let previous = icon_button(ICON_PREVIOUS, "Перезапустити поточний трек");
-        let play_pause = icon_button(ICON_PLAY, "Відтворити");
-        let next = icon_button(ICON_NEXT, "Наступний трек");
+        let shuffle = icon_button(ICON_SHUFFLE_OFF, "Увімкнути випадкове відтворення");
+        let previous = icon_button(
+            ICON_PREVIOUS,
+            "Клік: початок треку; подвійний клік: попередній трек; утримання: назад на 5 с",
+        );
+        let play_pause = icon_button(
+            ICON_PLAY,
+            "Клік: відтворення / пауза; утримання: зупинити й очистити метадані",
+        );
+        let next = icon_button(ICON_NEXT, "Клік: наступний трек; утримання: вперед на 5 с");
         let repeat = icon_button(ICON_REPEAT_OFF, "Повтор вимкнено");
 
         // Five adjacent 60 px buttons occupy 300 px, leaving 15 px on both sides.
@@ -62,12 +78,21 @@ impl ControlBox {
         root.append(&row);
 
         {
-            let controller = Rc::clone(&controller);
-            play_pause.connect_clicked(move |_| controller.toggle_play_pause());
+            let controller_for_single = Rc::clone(&controller);
+            let single = Rc::new(move || controller_for_single.previous());
+            let controller_for_long = Rc::clone(&controller);
+            let long = Rc::new(move || controller_for_long.seek_relative(-5));
+            install_button_gestures(&previous, single, Some(on_previous_track), long, true, true);
         }
         {
-            let controller = Rc::clone(&controller);
-            previous.connect_clicked(move |_| controller.previous());
+            let controller_for_single = Rc::clone(&controller);
+            let single = Rc::new(move || controller_for_single.toggle_play_pause());
+            install_button_gestures(&play_pause, single, None, on_stop, false, false);
+        }
+        {
+            let controller_for_long = Rc::clone(&controller);
+            let long = Rc::new(move || controller_for_long.seek_relative(5));
+            install_button_gestures(&next, on_next_track, None, long, false, true);
         }
         {
             let controller = Rc::clone(&controller);
@@ -100,10 +125,7 @@ impl ControlBox {
         });
         self.play_pause.set_sensitive(snapshot.has_track);
         self.previous.set_sensitive(snapshot.has_track);
-        self.next.set_sensitive(false);
-        self.next.set_tooltip_text(Some(
-            "Наступний трек буде доступний після додавання плейлиста",
-        ));
+        self.next.set_sensitive(snapshot.has_track);
 
         self.repeat.set_icon_name(snapshot.repeat_mode.icon_name());
         self.repeat
@@ -115,13 +137,144 @@ impl ControlBox {
         }
 
         if snapshot.shuffle_enabled {
+            self.shuffle.set_icon_name(ICON_SHUFFLE);
             self.shuffle.add_css_class("suggested-action");
             self.shuffle
                 .set_tooltip_text(Some("Випадкове відтворення увімкнено"));
         } else {
+            self.shuffle.set_icon_name(ICON_SHUFFLE_OFF);
             self.shuffle.remove_css_class("suggested-action");
             self.shuffle
                 .set_tooltip_text(Some("Увімкнути випадкове відтворення"));
         }
     }
+}
+
+/// Handles click, double-click and hold without letting GtkButton's internal
+/// gesture consume the first press. Long press is fired once after 500 ms.
+fn install_button_gestures(
+    button: &gtk::Button,
+    on_click: Rc<dyn Fn()>,
+    on_double_click: Option<Rc<dyn Fn()>>,
+    on_long_press: Rc<dyn Fn()>,
+    defer_single_click: bool,
+    repeat_long_press: bool,
+) {
+    const LONG_PRESS_MS: u64 = 500;
+    const LONG_PRESS_REPEAT_MS: u64 = 300;
+
+    let double_click_ms = gtk::Settings::default()
+        .map(|settings| settings.gtk_double_click_time().max(1) as u64)
+        .unwrap_or(400);
+
+    let press_generation = Rc::new(Cell::new(0_u64));
+    let pressed = Rc::new(Cell::new(false));
+    let long_press_fired = Rc::new(Cell::new(false));
+    let pending_single_generation = Rc::new(Cell::new(0_u64));
+    let double_click_handled = Rc::new(Cell::new(false));
+
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+    gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+    {
+        let press_generation = Rc::clone(&press_generation);
+        let pressed = Rc::clone(&pressed);
+        let long_press_fired = Rc::clone(&long_press_fired);
+        let pending_single_generation = Rc::clone(&pending_single_generation);
+        let double_click_handled = Rc::clone(&double_click_handled);
+        let on_double_click = on_double_click.clone();
+        let on_long_press = Rc::clone(&on_long_press);
+
+        gesture.connect_pressed(move |gesture, press_count, _x, _y| {
+            // Claim the sequence on the first press so the button's built-in
+            // gesture cannot split a double-click or long-press sequence.
+            let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
+
+            let generation = press_generation.get().wrapping_add(1);
+            press_generation.set(generation);
+            pressed.set(true);
+            long_press_fired.set(false);
+
+            if press_count == 2 {
+                if let Some(callback) = on_double_click.as_ref() {
+                    pending_single_generation.set(pending_single_generation.get().wrapping_add(1));
+                    double_click_handled.set(true);
+                    pressed.set(false);
+                    callback();
+                    return;
+                }
+            }
+
+            let press_generation = Rc::clone(&press_generation);
+            let pressed = Rc::clone(&pressed);
+            let long_press_fired = Rc::clone(&long_press_fired);
+            let on_long_press = Rc::clone(&on_long_press);
+            glib::timeout_add_local_once(Duration::from_millis(LONG_PRESS_MS), move || {
+                if press_generation.get() == generation && pressed.get() && !long_press_fired.get()
+                {
+                    long_press_fired.set(true);
+                    on_long_press();
+
+                    // For Previous/Next, keep seeking while the pointer remains
+                    // pressed. Play/Pause uses a one-shot Stop callback instead.
+                    if repeat_long_press {
+                        let repeat_generation = Rc::clone(&press_generation);
+                        let repeat_pressed = Rc::clone(&pressed);
+                        let repeat_callback = Rc::clone(&on_long_press);
+                        glib::timeout_add_local(
+                            Duration::from_millis(LONG_PRESS_REPEAT_MS),
+                            move || {
+                                if repeat_generation.get() == generation && repeat_pressed.get() {
+                                    repeat_callback();
+                                    glib::ControlFlow::Continue
+                                } else {
+                                    glib::ControlFlow::Break
+                                }
+                            },
+                        );
+                    }
+                }
+            });
+        });
+    }
+
+    {
+        let press_generation = Rc::clone(&press_generation);
+        let pressed = Rc::clone(&pressed);
+        let long_press_fired = Rc::clone(&long_press_fired);
+        let pending_single_generation = Rc::clone(&pending_single_generation);
+        let double_click_handled = Rc::clone(&double_click_handled);
+        let on_click = Rc::clone(&on_click);
+
+        gesture.connect_released(move |_gesture, press_count, _x, _y| {
+            pressed.set(false);
+            press_generation.set(press_generation.get().wrapping_add(1));
+
+            if double_click_handled.replace(false) {
+                return;
+            }
+            if long_press_fired.replace(false) {
+                return;
+            }
+
+            if defer_single_click && press_count == 1 {
+                // Delay Previous's single-click restart until the double-click
+                // window expires. A second press cancels this pending action.
+                let generation = pending_single_generation.get().wrapping_add(1);
+                pending_single_generation.set(generation);
+                let pending_single_generation = Rc::clone(&pending_single_generation);
+                let on_click = Rc::clone(&on_click);
+                glib::timeout_add_local_once(Duration::from_millis(double_click_ms), move || {
+                    if pending_single_generation.get() == generation {
+                        on_click();
+                    }
+                });
+            } else {
+                on_click();
+            }
+        });
+    }
+
+    button.add_controller(gesture);
 }

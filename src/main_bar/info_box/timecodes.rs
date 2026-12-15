@@ -50,7 +50,7 @@ impl Timecodes {
         current.add_css_class("quiet-player-info-details");
         root.add_overlay(&current);
 
-        let total = gtk::Label::new(Some("--:--"));
+        let total = gtk::Label::new(Some("00:00"));
         total.set_halign(gtk::Align::End);
         total.set_valign(gtk::Align::Center);
         total.set_xalign(1.0);
@@ -106,7 +106,7 @@ impl Timecodes {
                     format_time(duration)
                 }
             })
-            .unwrap_or_else(|| "--:--".to_owned());
+            .unwrap_or_else(|| "00:00".to_owned());
         self.total.set_text(&total_text);
     }
 }

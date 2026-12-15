@@ -114,6 +114,21 @@ fn next_track_path(queue: &[PathBuf], finished: &Path, repeat_mode: RepeatMode) 
     }
 }
 
+fn previous_track_path(
+    queue: &[PathBuf],
+    current: &Path,
+    repeat_mode: RepeatMode,
+) -> Option<PathBuf> {
+    let index = queue.iter().position(|path| path == current)?;
+    if index > 0 {
+        return queue.get(index - 1).cloned();
+    }
+    if repeat_mode == RepeatMode::All {
+        return queue.last().cloned();
+    }
+    None
+}
+
 fn start_library_scan(result: Arc<Mutex<Option<Vec<TrackInfo>>>>) {
     std::thread::spawn(move || {
         let tracks = scan_library_sources();
@@ -149,7 +164,62 @@ fn show_window(
     root.set_hexpand(true);
     root.set_vexpand(true);
 
-    let main_bar = MainBar::new(Rc::clone(&controller));
+    let track_queue = Rc::new(RefCell::new(None::<Vec<PathBuf>>));
+
+    let on_previous_track: Rc<dyn Fn()> = {
+        let controller = Rc::clone(&controller);
+        let queue = Rc::clone(&track_queue);
+        let main_bar_slot = Rc::clone(&main_bar_slot);
+        Rc::new(move || {
+            let Some(current_path) = controller.current_path() else {
+                return;
+            };
+            let Some(queue) = queue.borrow().clone() else {
+                return;
+            };
+            let repeat_mode = controller.snapshot().repeat_mode;
+            if let Some(path) = previous_track_path(&queue, &current_path, repeat_mode) {
+                open_track(&controller, &main_bar_slot, &path);
+            }
+        })
+    };
+
+    let on_next_track: Rc<dyn Fn()> = {
+        let controller = Rc::clone(&controller);
+        let queue = Rc::clone(&track_queue);
+        let main_bar_slot = Rc::clone(&main_bar_slot);
+        Rc::new(move || {
+            let Some(current_path) = controller.current_path() else {
+                return;
+            };
+            let Some(queue) = queue.borrow().clone() else {
+                return;
+            };
+            let repeat_mode = controller.snapshot().repeat_mode;
+            if let Some(path) = next_track_path(&queue, &current_path, repeat_mode) {
+                open_track(&controller, &main_bar_slot, &path);
+            }
+        })
+    };
+
+    let on_stop: Rc<dyn Fn()> = {
+        let controller = Rc::clone(&controller);
+        let main_bar_slot = Rc::clone(&main_bar_slot);
+        Rc::new(move || {
+            controller.stop();
+            if let Some(main_bar) = main_bar_slot.borrow().as_ref() {
+                main_bar.clear_track_info();
+                main_bar.update(&controller.snapshot());
+            }
+        })
+    };
+
+    let main_bar = MainBar::new(
+        Rc::clone(&controller),
+        on_previous_track,
+        on_next_track,
+        on_stop,
+    );
     root.append(main_bar.widget());
     *main_bar_slot.borrow_mut() = Some(main_bar.clone());
 
@@ -167,7 +237,6 @@ fn show_window(
     track_list.set_scanning();
     let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
     // None means the initial scan or a requested rescan has not finished yet.
-    let track_queue = Rc::new(RefCell::new(None::<Vec<PathBuf>>));
     start_library_scan(Arc::clone(&pending_tracks));
 
     let settings_window = SettingsWindow::new(app, &window);

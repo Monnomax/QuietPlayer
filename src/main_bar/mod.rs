@@ -21,7 +21,12 @@ pub struct MainBar {
 }
 
 impl MainBar {
-    pub fn new(controller: Rc<PlaybackController>) -> Self {
+    pub fn new(
+        controller: Rc<PlaybackController>,
+        on_previous_track: Rc<dyn Fn()>,
+        on_next_track: Rc<dyn Fn()>,
+        on_stop: Rc<dyn Fn()>,
+    ) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_hexpand(true);
         root.set_vexpand(false);
@@ -31,7 +36,12 @@ impl MainBar {
         top_panel.set_vexpand(false);
         top_panel.set_size_request(-1, 60);
 
-        let controls = control_box::ControlBox::new(Rc::clone(&controller));
+        let controls = control_box::ControlBox::new(
+            Rc::clone(&controller),
+            on_previous_track,
+            on_next_track,
+            on_stop,
+        );
         top_panel.append(controls.widget());
 
         let artwork = art_box::ArtBox::new();

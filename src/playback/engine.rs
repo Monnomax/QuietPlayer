@@ -245,6 +245,19 @@ impl PlaybackController {
         state.current_path.clone()
     }
 
+    pub fn current_path(&self) -> Option<PathBuf> {
+        self.state.borrow().current_path.clone()
+    }
+
+    pub fn stop(&self) {
+        let mut state = self.state.borrow_mut();
+        state.playback = None;
+        state.current_path = None;
+        state.paused = false;
+        state.finished_reported = false;
+        state.finished_event_pending = false;
+    }
+
     pub fn snapshot(&self) -> PlaybackSnapshot {
         let state = self.state.borrow();
         let has_track = state.current_path.is_some() && state.playback.is_some();
