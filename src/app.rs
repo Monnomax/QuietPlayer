@@ -38,8 +38,7 @@ pub fn run() -> glib::ExitCode {
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
 
     app.connect_startup(|_| {
-        MainBar::install_css();
-        TrackList::install_css();
+        crate::style::install_css();
     });
 
     {
@@ -210,6 +209,17 @@ fn start_library_scan(result: Arc<Mutex<Option<Vec<TrackInfo>>>>) {
     });
 }
 
+fn sync_window_theme_class(window: &ApplicationWindow, is_dark: bool) {
+    let (active_class, inactive_class) = if is_dark {
+        ("dark", "light")
+    } else {
+        ("light", "dark")
+    };
+
+    window.remove_css_class(inactive_class);
+    window.add_css_class(active_class);
+}
+
 fn show_window(
     app: &Application,
     controller: Rc<PlaybackController>,
@@ -231,6 +241,23 @@ fn show_window(
         .default_width(WINDOW_WIDTH)
         .default_height(WINDOW_HEIGHT)
         .build();
+
+    crate::style::watch_system_theme(&window);
+
+    // Mirror the system color scheme on the application window. GTK CSS
+    // can then use `window.dark` and `window.light` selectors.
+    let style_manager = adw::StyleManager::default();
+    sync_window_theme_class(&window, style_manager.is_dark());
+    let weak_window = window.downgrade();
+    style_manager.connect_notify_local(Some("dark"), move |manager, _| {
+        if let Some(window) = weak_window.upgrade() {
+            sync_window_theme_class(&window, manager.is_dark());
+        }
+    });
+
+    if app_state.borrow().launch_fullscreen {
+        window.fullscreen();
+    }
 
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.set_hexpand(true);
@@ -332,6 +359,8 @@ fn show_window(
 
     let track_list_for_settings = track_list.clone();
     let app_state_for_settings = Rc::clone(&app_state);
+    let initial_launch_fullscreen = app_state.borrow().launch_fullscreen;
+    let app_state_for_launch_setting = Rc::clone(&app_state);
     let settings_window = SettingsWindow::new(
         app,
         &window,
@@ -342,6 +371,16 @@ fn show_window(
             state.auto_column_width = enabled;
             if let Err(error) = state.save() {
                 eprintln!("Quiet Player: не вдалося зберегти режим автоматичної ширини: {error}");
+            }
+        }),
+        initial_launch_fullscreen,
+        Rc::new(move |enabled| {
+            let mut state = app_state_for_launch_setting.borrow_mut();
+            state.launch_fullscreen = enabled;
+            if let Err(error) = state.save() {
+                eprintln!(
+                    "Quiet Player: не вдалося зберегти режим повноекранного запуску: {error}"
+                );
             }
         }),
     );

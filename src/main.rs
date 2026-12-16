@@ -4,6 +4,7 @@ mod main_bar;
 mod media;
 mod playback;
 mod settings;
+mod style;
 mod tool_bar;
 mod tooltips;
 mod track_list;

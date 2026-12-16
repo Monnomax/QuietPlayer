@@ -258,50 +258,6 @@ impl TrackList {
         }
     }
 
-    pub fn install_css() {
-        let provider = gtk::CssProvider::new();
-        provider.load_from_data(
-            r#".quiet-player-column-header label {
-    color: rgba(160, 160, 160, 1);
-    font-size: 0.85em;
-    font-weight: 600;
-}
-.quiet-player-column-resize-handle {
-    min-width: 9px;
-    background-color: transparent;
-}
-.quiet-player-column-resize-handle:hover {
-    background-color: rgba(160, 160, 160, 0.28);
-}
-.quiet-player-track-list {
-    background-color: transparent;
-}
-.quiet-player-track-row {
-    min-height: 30px;
-    border-bottom: 1px solid rgba(174, 168, 176, 0.12);
-}
-.quiet-player-track-row:hover {
-    background-color: rgba(174, 168, 176, 0.08);
-}
-.quiet-player-empty-hint {
-    color: rgba(133, 133, 141, 1);
-    font-size: 0.95em;
-}"#,
-        );
-
-        if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        } else {
-            eprintln!(
-                "Quiet Player: could not load TrackList CSS because no display is available."
-            );
-        }
-    }
-
     pub fn widget(&self) -> &gtk::Box {
         &self.root
     }

@@ -1,0 +1,198 @@
+/* ================================================================
+ * Quiet Player — central stylesheet
+ *
+ * Theme classes are applied to the main ApplicationWindow:
+ *   window.dark  — dark system color scheme
+ *   window.light — light system color scheme
+ *
+ * Edit this file and restart Quiet Player. No Rust rebuild is needed.
+ * ================================================================ */
+
+/* ------------------------------ MainBar ------------------------------ */
+
+.quiet-player-main-bar {
+    min-height: 61px;
+}
+
+window.dark .quiet-player-main-bar {
+    background-color: #1a1a1a;
+}
+
+window.light .quiet-player-main-bar {
+    background-color: #f5f5f6;
+}
+
+/* ------------------------------ InfoBox ----------------------------- */
+
+.quiet-player-info-box {
+    border-radius: 10px;
+}
+
+window.dark .quiet-player-info-box {
+    background-color: #323232;
+}
+
+window.light .quiet-player-info-box {
+    background-color: #eeeeef;
+}
+
+.quiet-player-info-box label.quiet-player-info-title {
+    font-size: 0.95em;
+    font-weight: 600;
+}
+
+window.dark .quiet-player-info-box label {
+    color: #f2f2f3;
+}
+
+window.light .quiet-player-info-box label {
+    color: #252529;
+}
+
+.quiet-player-info-box label.quiet-player-info-details {
+    font-size: 0.9em;
+}
+
+window.dark .quiet-player-info-box label.quiet-player-info-details {
+    color: #c3c3c8;
+}
+
+window.light .quiet-player-info-box label.quiet-player-info-details {
+    color: #606068;
+}
+
+/* ------------------------------ ArtBox ------------------------------ */
+
+.quiet-player-art-box {
+    border-radius: 10px;
+}
+
+window.dark .quiet-player-art-box {
+    background-color: #323232;
+}
+
+window.light .quiet-player-art-box {
+    background-color: #eeeeef;
+}
+
+/* ------------------------------ SearchBox ------------------------------ */
+
+window.dark .quiet-player entry {
+    background-color: #000000;
+}
+
+/* ----------------------------- Separators --------------------------- */
+
+.quiet-player-panel-separator {
+    min-height: 1px;
+}
+
+window.dark .quiet-player-panel-separator {
+    background-color: #323232;
+}
+
+window.light .quiet-player-panel-separator {
+    background-color: #d8d8dc;
+}
+
+/* --------------------------- Playback progress ---------------------- */
+
+progressbar.quiet-player-progress {
+    min-height: 5px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: transparent;
+}
+
+progressbar.quiet-player-progress > trough {
+    min-height: 5px;
+    border: none;
+    border-radius: 0;
+}
+
+window.dark progressbar.quiet-player-progress > trough {
+    background-color: rgba(174, 168, 176, 0.5);
+}
+
+window.dark progressbar.quiet-player-progress > trough > progress {
+    background-color: rgba(174, 168, 176, 1);
+}
+
+window.light progressbar.quiet-player-progress > trough {
+    background-color: rgba(65, 65, 72, 0.22);
+}
+
+window.light progressbar.quiet-player-progress > trough > progress {
+    background-color: rgba(65, 65, 72, 0.78);
+}
+
+progressbar.quiet-player-progress > trough > progress {
+    min-height: 5px;
+    border: none;
+    border-radius: 0;
+}
+
+/* ----------------------------- TrackList ---------------------------- */
+
+.quiet-player-column-header label {
+    font-size: 0.85em;
+    font-weight: 600;
+}
+
+window.dark .quiet-player-column-header label {
+    color: rgba(160, 160, 160, 1);
+}
+
+window.light .quiet-player-column-header label {
+    color: rgba(85, 85, 92, 1);
+}
+
+.quiet-player-column-resize-handle {
+    min-width: 9px;
+    background-color: transparent;
+}
+
+window.dark .quiet-player-column-resize-handle:hover {
+    background-color: rgba(160, 160, 160, 0.28);
+}
+
+window.light .quiet-player-column-resize-handle:hover {
+    background-color: rgba(60, 60, 68, 0.18);
+}
+
+.quiet-player-track-list {
+    background-color: transparent;
+}
+
+.quiet-player-track-row {
+    min-height: 30px;
+}
+
+window.dark .quiet-player-track-row {
+    border-bottom: 1px solid #323232;
+}
+
+window.dark .quiet-player-track-row:hover {
+    background-color: rgba(174, 168, 176, 0.08);
+}
+
+window.light .quiet-player-track-row {
+    border-bottom: 1px solid rgba(70, 70, 78, 0.13);
+}
+
+window.light .quiet-player-track-row:hover {
+    background-color: rgba(70, 70, 78, 0.06);
+}
+
+.quiet-player-empty-hint {
+    font-size: 0.95em;
+}
+
+window.dark .quiet-player-empty-hint {
+    color: rgba(133, 133, 141, 1);
+}
+
+window.light .quiet-player-empty-hint {
+    color: rgba(95, 95, 103, 1);
+}

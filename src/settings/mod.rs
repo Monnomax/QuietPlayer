@@ -20,6 +20,8 @@ impl SettingsWindow {
         parent: &adw::ApplicationWindow,
         auto_column_width_enabled: bool,
         on_auto_column_width_changed: Rc<dyn Fn(bool)>,
+        launch_fullscreen: bool,
+        on_launch_fullscreen_changed: Rc<dyn Fn(bool)>,
     ) -> Self {
         let window = PreferencesWindow::new();
         window.set_title(Some("Налаштування"));
@@ -43,6 +45,23 @@ impl SettingsWindow {
         placeholder.set_subtitle("Структуру вікна підготовлено для наступних параметрів програми.");
         general_group.add(&placeholder);
         general_page.add(&general_group);
+
+        let launch_group = adw::PreferencesGroup::new();
+        launch_group.set_title("Запуск");
+
+        let launch_fullscreen_row = adw::ActionRow::new();
+        launch_fullscreen_row.set_title("Запускати одразу у повноекранному режимі");
+        let launch_fullscreen_switch = gtk::Switch::new();
+        launch_fullscreen_switch.set_valign(gtk::Align::Center);
+        launch_fullscreen_switch.set_active(launch_fullscreen);
+        launch_fullscreen_row.add_suffix(&launch_fullscreen_switch);
+        launch_fullscreen_row.set_activatable_widget(Some(&launch_fullscreen_switch));
+        launch_fullscreen_switch.connect_active_notify(move |switch| {
+            on_launch_fullscreen_changed(switch.is_active());
+        });
+        launch_group.add(&launch_fullscreen_row);
+        general_page.add(&launch_group);
+
         let column_width_group = adw::PreferencesGroup::new();
         column_width_group.set_title("Список композицій");
         column_width_group.set_description(Some("Керування шириною колонок у списку фонотеки."));

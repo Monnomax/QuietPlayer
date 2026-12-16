@@ -28,10 +28,12 @@ impl MainBar {
         on_stop: Rc<dyn Fn()>,
     ) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.add_css_class("quiet-player-main-bar");
         root.set_hexpand(true);
         root.set_vexpand(false);
 
         let top_panel = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        top_panel.add_css_class("quiet-player-main-bar");
         top_panel.set_hexpand(true);
         top_panel.set_vexpand(false);
         top_panel.set_size_request(-1, 60);
@@ -66,31 +68,6 @@ impl MainBar {
             controls,
             artwork,
             info,
-        }
-    }
-
-    pub fn install_css() {
-        let provider = gtk::CssProvider::new();
-        provider.load_from_data(
-            r#".quiet-player-info-box { background-color: #313135; border-radius: 10px; }
-.quiet-player-art-box { background-color: #313135; border-radius: 10px; }
-.quiet-player-panel-separator { background-color: #313135; min-height: 1px; }
-.quiet-player-info-box label { color: #f2f2f3; }
-.quiet-player-info-box label.quiet-player-info-details { color: #c3c3c8; font-size: 0.9em; }
-.quiet-player-info-box label.quiet-player-info-title { color: #f2f2f3; font-size: 0.95em; font-weight: 600; }
-progressbar.quiet-player-progress { min-height: 5px; padding: 0; margin: 0; border: none; background: transparent; }
-progressbar.quiet-player-progress > trough { min-height: 5px; border: none; border-radius: 0; background-color: rgba(174, 168, 176, 0.5); }
-progressbar.quiet-player-progress > trough > progress { min-height: 5px; border: none; border-radius: 0; background-color: rgba(174, 168, 176, 1); }"#,
-        );
-
-        if let Some(display) = gtk::gdk::Display::default() {
-            gtk::style_context_add_provider_for_display(
-                &display,
-                &provider,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        } else {
-            eprintln!("Quiet Player: could not load MainBar CSS because no display is available.");
         }
     }
 
