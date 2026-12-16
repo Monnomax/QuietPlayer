@@ -33,7 +33,7 @@ fn icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
         .build();
     crate::tooltips::set_tooltip_text(&button, Some(tooltip));
     button.add_css_class("flat");
-    button.set_size_request(60, 60);
+    button.add_css_class("quiet-player-control-button");
     button
 }
 
