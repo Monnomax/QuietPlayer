@@ -23,7 +23,7 @@ pub struct ControlBox {
     repeat: gtk::Button,
 }
 
-fn icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
+fn icon_button(icon_name: &str, tooltip: &str, css_class: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .icon_name(icon_name)
         .has_frame(false)
@@ -33,7 +33,7 @@ fn icon_button(icon_name: &str, tooltip: &str) -> gtk::Button {
         .build();
     crate::tooltips::set_tooltip_text(&button, Some(tooltip));
     button.add_css_class("flat");
-    button.add_css_class("quiet-player-control-button");
+    button.add_css_class(css_class);
     button
 }
 
@@ -50,17 +50,31 @@ impl ControlBox {
         root.set_vexpand(false);
         root.set_homogeneous(false);
 
-        let shuffle = icon_button(ICON_SHUFFLE_OFF, "Увімкнути випадкове відтворення");
+        let shuffle = icon_button(
+            ICON_SHUFFLE_OFF,
+            "Увімкнути випадкове відтворення",
+            "quiet-player-control-button-shuffle",
+        );
         let previous = icon_button(
             ICON_PREVIOUS,
             "Клік: початок треку; подвійний клік: попередній трек; утримання: назад на 5 с",
+            "quiet-player-control-button-previous",
         );
         let play_pause = icon_button(
             ICON_PLAY,
             "Клік: відтворення / пауза; утримання: зупинити й очистити метадані",
+            "quiet-player-control-button-play-pause",
         );
-        let next = icon_button(ICON_NEXT, "Клік: наступний трек; утримання: вперед на 5 с");
-        let repeat = icon_button(ICON_REPEAT_OFF, "Повтор вимкнено");
+        let next = icon_button(
+            ICON_NEXT,
+            "Клік: наступний трек; утримання: вперед на 5 с",
+            "quiet-player-control-button-next",
+        );
+        let repeat = icon_button(
+            ICON_REPEAT_OFF,
+            "Повтор вимкнено",
+            "quiet-player-control-button-repeat",
+        );
 
         // Five adjacent 60 px buttons occupy 300 px, leaving 15 px on both sides.
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);

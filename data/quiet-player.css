@@ -24,9 +24,45 @@ window.light .quiet-player-main-bar {
 
 /* ----------------------------- ControlBox --------------------------- */
 
-.quiet-player-control-button {
-    width: 50px;
-    height: 50px;
+.quiet-player-control-button-shuffle {
+    width: 40px;
+    height: 40px;
+    margin-top: 0;
+    margin-bottom: 0;
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.quiet-player-control-button-previous {
+    width: 40px;
+    height: 40px;
+    margin-top: 0;
+    margin-bottom: 0;
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.quiet-player-control-button-play-pause {
+    width: 40px;
+    height: 40px;
+    margin-top: 0;
+    margin-bottom: 0;
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.quiet-player-control-button-next {
+    width: 40px;
+    height: 40px;
+    margin-top: 0;
+    margin-bottom: 0;
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.quiet-player-control-button-repeat {
+    width: 40px;
+    height: 40px;
     margin-top: 0;
     margin-bottom: 0;
     margin-left: 0;
