@@ -1,5 +1,5 @@
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,7 +15,7 @@ use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
 use crate::media::library::{library_sources_modified, scan_library_sources, TrackInfo};
 use crate::media::metadata::read_track_metadata;
-use crate::playback::{PlaybackController, RepeatMode};
+use crate::playback::{PlaybackController, PlaybackQueue};
 use crate::settings::SettingsWindow;
 use crate::tool_bar::ToolBar;
 use crate::track_list::TrackList;
@@ -164,41 +164,6 @@ fn persist_app_state(
     }
 }
 
-fn next_track_path(queue: &[PathBuf], finished: &Path, repeat_mode: RepeatMode) -> Option<PathBuf> {
-    if let Some(index) = queue.iter().position(|path| path == finished) {
-        if let Some(next) = queue.get(index + 1) {
-            return Some(next.clone());
-        }
-        if repeat_mode == RepeatMode::All {
-            return queue.first().cloned();
-        }
-        return None;
-    }
-
-    // A file opened from outside the library has no following queue item.
-    // Preserve the previous Repeat All behavior for such a standalone file.
-    if repeat_mode == RepeatMode::All {
-        Some(finished.to_path_buf())
-    } else {
-        None
-    }
-}
-
-fn previous_track_path(
-    queue: &[PathBuf],
-    current: &Path,
-    repeat_mode: RepeatMode,
-) -> Option<PathBuf> {
-    let index = queue.iter().position(|path| path == current)?;
-    if index > 0 {
-        return queue.get(index - 1).cloned();
-    }
-    if repeat_mode == RepeatMode::All {
-        return queue.last().cloned();
-    }
-    None
-}
-
 fn start_library_scan(result: Arc<Mutex<Option<Vec<TrackInfo>>>>) {
     std::thread::spawn(move || {
         let tracks = scan_library_sources();
@@ -263,21 +228,27 @@ fn show_window(
     root.set_hexpand(true);
     root.set_vexpand(true);
 
-    let track_queue = Rc::new(RefCell::new(None::<Vec<PathBuf>>));
+    let playback_queue = Rc::new(RefCell::new(PlaybackQueue::default()));
+    let playback_queue_ready = Rc::new(Cell::new(false));
+    let queue_order_revision = Rc::new(Cell::new(u64::MAX));
 
     let on_previous_track: Rc<dyn Fn()> = {
         let controller = Rc::clone(&controller);
-        let queue = Rc::clone(&track_queue);
+        let queue = Rc::clone(&playback_queue);
+        let queue_ready = Rc::clone(&playback_queue_ready);
         let main_bar_slot = Rc::clone(&main_bar_slot);
         Rc::new(move || {
-            let Some(current_path) = controller.current_path() else {
+            if !queue_ready.get() {
                 return;
-            };
-            let Some(queue) = queue.borrow().clone() else {
-                return;
-            };
-            let repeat_mode = controller.snapshot().repeat_mode;
-            if let Some(path) = previous_track_path(&queue, &current_path, repeat_mode) {
+            }
+            let current_path = controller.current_path();
+            let snapshot = controller.snapshot();
+            let path = queue.borrow_mut().previous(
+                current_path.as_deref(),
+                snapshot.repeat_mode,
+                snapshot.shuffle_enabled,
+            );
+            if let Some(path) = path {
                 open_track(&controller, &main_bar_slot, &path);
             }
         })
@@ -285,17 +256,21 @@ fn show_window(
 
     let on_next_track: Rc<dyn Fn()> = {
         let controller = Rc::clone(&controller);
-        let queue = Rc::clone(&track_queue);
+        let queue = Rc::clone(&playback_queue);
+        let queue_ready = Rc::clone(&playback_queue_ready);
         let main_bar_slot = Rc::clone(&main_bar_slot);
         Rc::new(move || {
-            let Some(current_path) = controller.current_path() else {
+            if !queue_ready.get() {
                 return;
-            };
-            let Some(queue) = queue.borrow().clone() else {
-                return;
-            };
-            let repeat_mode = controller.snapshot().repeat_mode;
-            if let Some(path) = next_track_path(&queue, &current_path, repeat_mode) {
+            }
+            let current_path = controller.current_path();
+            let snapshot = controller.snapshot();
+            let path = queue.borrow_mut().next(
+                current_path.as_deref(),
+                snapshot.repeat_mode,
+                snapshot.shuffle_enabled,
+            );
+            if let Some(path) = path {
                 open_track(&controller, &main_bar_slot, &path);
             }
         })
@@ -337,11 +312,18 @@ fn show_window(
 
     // The track list occupies all space between MainBar and ToolBar.
     let controller_for_track_list = Rc::clone(&controller);
+    let queue_for_track_list = Rc::clone(&playback_queue);
     let main_bar_slot_for_track_list = Rc::clone(&main_bar_slot);
     let initial_sort_state = app_state.borrow().sort_state();
     let initial_auto_column_width = app_state.borrow().auto_column_width;
     let track_list = TrackList::new(
         move |path| {
+            let snapshot = controller_for_track_list.snapshot();
+            let current_path = controller_for_track_list.current_path();
+            let mut queue = queue_for_track_list.borrow_mut();
+            queue.set_shuffle_enabled(snapshot.shuffle_enabled, current_path.as_deref());
+            queue.select_track(&path);
+            drop(queue);
             open_track(
                 &controller_for_track_list,
                 &main_bar_slot_for_track_list,
@@ -438,7 +420,10 @@ fn show_window(
     let weak_window_for_scan = window.downgrade();
     let track_list_for_scan = track_list.clone();
     let pending_tracks_for_scan = Arc::clone(&pending_tracks);
-    let track_queue_for_scan = Rc::clone(&track_queue);
+    let playback_queue_for_scan = Rc::clone(&playback_queue);
+    let playback_queue_ready_for_scan = Rc::clone(&playback_queue_ready);
+    let queue_order_revision_for_scan = Rc::clone(&queue_order_revision);
+    let controller_for_scan = Rc::clone(&controller);
     let mut last_sources_modified = library_sources_modified();
     let mut scan_in_progress = true;
     let mut rescan_requested = false;
@@ -452,23 +437,33 @@ fn show_window(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(tracks) = completed_tracks {
-            let queue_paths = tracks.iter().map(|track| track.path.clone()).collect();
-            *track_queue_for_scan.borrow_mut() = Some(queue_paths);
             track_list_for_scan.set_tracks(&tracks);
             scan_in_progress = false;
 
             if rescan_requested {
                 rescan_requested = false;
+                playback_queue_ready_for_scan.set(false);
                 track_list_for_scan.set_scanning();
                 scan_in_progress = true;
                 start_library_scan(Arc::clone(&pending_tracks_for_scan));
+            } else {
+                let current_path = controller_for_scan.current_path();
+                let snapshot = controller_for_scan.snapshot();
+                let mut queue = playback_queue_for_scan.borrow_mut();
+                queue.set_library_order(
+                    track_list_for_scan.ordered_paths(),
+                    current_path.as_deref(),
+                );
+                queue.set_shuffle_enabled(snapshot.shuffle_enabled, current_path.as_deref());
+                queue_order_revision_for_scan.set(track_list_for_scan.order_revision());
+                playback_queue_ready_for_scan.set(true);
             }
         }
 
         let current_sources_modified = library_sources_modified();
         if current_sources_modified != last_sources_modified {
             last_sources_modified = current_sources_modified;
-            *track_queue_for_scan.borrow_mut() = None;
+            playback_queue_ready_for_scan.set(false);
             if scan_in_progress {
                 rescan_requested = true;
             } else {
@@ -486,7 +481,9 @@ fn show_window(
     let bar_for_timer = main_bar.clone();
     let controller_for_timer = Rc::clone(&controller);
     let track_list_for_timer = track_list.clone();
-    let track_queue_for_timer = Rc::clone(&track_queue);
+    let playback_queue_for_timer = Rc::clone(&playback_queue);
+    let playback_queue_ready_for_timer = Rc::clone(&playback_queue_ready);
+    let queue_order_revision_for_timer = Rc::clone(&queue_order_revision);
     let main_bar_slot_for_timer = Rc::clone(&main_bar_slot);
     glib::timeout_add_local(Duration::from_millis(150), move || {
         if weak_window.upgrade().is_none() {
@@ -494,15 +491,30 @@ fn show_window(
         }
         let snapshot = controller_for_timer.tick();
         bar_for_timer.update(&snapshot);
-        track_list_for_timer.set_current_track(controller_for_timer.current_path().as_deref());
+        let current_path = controller_for_timer.current_path();
+        track_list_for_timer.set_current_track(current_path.as_deref());
 
-        // Do not consume the completion event until the current library scan is ready.
-        let queue_snapshot = track_queue_for_timer.borrow().clone();
-        if let Some(queue) = queue_snapshot {
+        {
+            let current_revision = track_list_for_timer.order_revision();
+            let mut queue = playback_queue_for_timer.borrow_mut();
+            if queue_order_revision_for_timer.replace(current_revision) != current_revision {
+                queue.set_library_order(
+                    track_list_for_timer.ordered_paths(),
+                    current_path.as_deref(),
+                );
+            }
+            queue.set_shuffle_enabled(snapshot.shuffle_enabled, current_path.as_deref());
+        }
+
+        // Keep completion pending while the library is being scanned or rescanned.
+        if playback_queue_ready_for_timer.get() {
             if let Some(finished_path) = controller_for_timer.take_finished_track() {
-                if let Some(next_path) =
-                    next_track_path(&queue, &finished_path, snapshot.repeat_mode)
-                {
+                let next_path = playback_queue_for_timer.borrow_mut().next(
+                    Some(&finished_path),
+                    snapshot.repeat_mode,
+                    snapshot.shuffle_enabled,
+                );
+                if let Some(next_path) = next_path {
                     open_track(&controller_for_timer, &main_bar_slot_for_timer, &next_path);
                 }
             }

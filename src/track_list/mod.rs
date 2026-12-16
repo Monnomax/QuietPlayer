@@ -27,6 +27,7 @@ pub struct TrackList {
     header_scroll: gtk::ScrolledWindow,
     auto_column_width_enabled: Rc<Cell<bool>>,
     sort_state: Rc<RefCell<Option<(String, bool)>>>,
+    order_revision: Rc<Cell<u64>>,
     on_track_activated: Rc<dyn Fn(PathBuf)>,
 }
 
@@ -62,6 +63,7 @@ impl TrackList {
                 .any(|column| column.id == id.as_str())
         });
         let sort_state = Rc::new(RefCell::new(initial_sort_state));
+        let order_revision = Rc::new(Cell::new(0_u64));
 
         // A shared horizontal adjustment keeps the header aligned with the rows
         // when users enable more columns than fit in the window.
@@ -140,6 +142,7 @@ impl TrackList {
         let list_box_for_sort = list_box.downgrade();
         let activate_for_sort = Rc::clone(&on_track_activated);
         let current_track_for_sort = Rc::clone(&current_track_path);
+        let order_revision_for_sort = Rc::clone(&order_revision);
         let on_sort_changed: Rc<dyn Fn()> = Rc::new(move || {
             let Some((sort_column, ascending)) = sort_state_for_sort.borrow().clone() else {
                 return;
@@ -156,6 +159,7 @@ impl TrackList {
             });
             let tracks_snapshot = current_tracks.clone();
             drop(current_tracks);
+            order_revision_for_sort.set(order_revision_for_sort.get().wrapping_add(1));
 
             if let Some(list_box) = list_box_for_sort.upgrade() {
                 let current_columns = columns_for_sort.borrow().clone();
@@ -263,6 +267,7 @@ impl TrackList {
             header_scroll,
             auto_column_width_enabled,
             sort_state,
+            order_revision,
             on_track_activated,
         }
     }
@@ -313,7 +318,23 @@ impl TrackList {
         self.sort_state.borrow().clone()
     }
 
+    /// Revision of the currently displayed playback order.
+    pub fn order_revision(&self) -> u64 {
+        self.order_revision.get()
+    }
+
+    /// Return tracks in exactly the order currently displayed by the table.
+    pub fn ordered_paths(&self) -> Vec<PathBuf> {
+        self.tracks
+            .borrow()
+            .iter()
+            .map(|track| track.path.clone())
+            .collect()
+    }
+
     pub fn set_scanning(&self) {
+        self.order_revision
+            .set(self.order_revision.get().wrapping_add(1));
         self.tracks.borrow_mut().clear();
         while let Some(child) = self.list_box.first_child() {
             self.list_box.remove(&child);
@@ -357,6 +378,8 @@ impl TrackList {
         }
 
         *self.tracks.borrow_mut() = sorted_tracks.clone();
+        self.order_revision
+            .set(self.order_revision.get().wrapping_add(1));
         let visible_columns = self.visible_columns.borrow().clone();
         let column_widths = self.column_widths.borrow().clone();
         let current_track_path = self.current_track_path.borrow().clone();
