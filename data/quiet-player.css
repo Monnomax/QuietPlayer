@@ -75,10 +75,14 @@ window.light .quiet-player-art-box {
     background-color: #eeeeef;
 }
 
-/* ------------------------------ SearchBox ------------------------------ */
+/* ----------------------------- SearchBox ---------------------------- */
 
-window.dark .quiet-player entry {
-    background-color: #000000;
+window.dark .quiet-player-search-entry {
+    background-color: #323232;
+}
+
+window.light .quiet-player-search-entry {
+    background-color: #ffffff;
 }
 
 /* ----------------------------- Separators --------------------------- */
@@ -93,6 +97,22 @@ window.dark .quiet-player-panel-separator {
 
 window.light .quiet-player-panel-separator {
     background-color: #d8d8dc;
+}
+
+/* ------------------------------ ToolBar ----------------------------- */
+
+.quiet-player-tool-bar {
+    min-height: 41px;
+}
+
+window.dark .quiet-player-tool-bar,
+window.dark .quiet-player-tool-bar-panel {
+    background-color: #1a1a1a;
+}
+
+window.light .quiet-player-tool-bar,
+window.light .quiet-player-tool-bar-panel {
+    background-color: #f5f5f6;
 }
 
 /* --------------------------- Playback progress ---------------------- */

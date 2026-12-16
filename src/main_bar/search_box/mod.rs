@@ -14,6 +14,7 @@ impl SearchBox {
         root.set_vexpand(false);
 
         let entry = gtk::SearchEntry::new();
+        entry.add_css_class("quiet-player-search-entry");
         entry.set_focus_on_click(true);
         entry.set_placeholder_text(Some("Пошук"));
         entry.set_size_request(260, -1);

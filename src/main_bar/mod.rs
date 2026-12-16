@@ -208,12 +208,14 @@ impl MainBar {
                     return;
                 }
 
-                let (Some(window), Some(main_bar)) =
-                    (window_for_update.upgrade(), root_for_update.upgrade())
-                else {
+                let Some(window) = window_for_update.upgrade() else {
                     candidate.set(false);
                     return;
                 };
+                if root_for_update.upgrade().is_none() {
+                    candidate.set(false);
+                    return;
+                }
                 let device = device_slot.borrow().clone().or_else(|| gesture.device());
                 let Some(device) = device else {
                     candidate.set(false);
@@ -251,12 +253,10 @@ impl MainBar {
             let candidate = std::rc::Rc::clone(&drag_candidate);
             let started = std::rc::Rc::clone(&drag_started);
             let device_slot = std::rc::Rc::clone(&drag_device);
-            let root = self.root.downgrade();
             move || {
                 candidate.set(false);
                 started.set(false);
                 *device_slot.borrow_mut() = None;
-                if let Some(root) = root.upgrade() {}
             }
         };
 

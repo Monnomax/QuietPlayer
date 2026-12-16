@@ -12,6 +12,7 @@ impl ToolBar {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_hexpand(true);
         root.set_vexpand(false);
+        root.add_css_class("quiet-player-tool-bar");
 
         // The top separator reuses the exact same CSS class as MainBar's separator.
         let separator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -25,6 +26,7 @@ impl ToolBar {
         panel.set_size_request(-1, 40);
         panel.set_hexpand(true);
         panel.set_vexpand(false);
+        panel.add_css_class("quiet-player-tool-bar-panel");
         root.append(&panel);
 
         Self { root, panel }
