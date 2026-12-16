@@ -20,10 +20,6 @@ impl ArtBox {
         root.set_size_request(50, 50);
         root.set_hexpand(false);
         root.set_vexpand(false);
-        root.set_margin_start(0);
-        root.set_margin_end(0);
-        root.set_margin_top(5);
-        root.set_margin_bottom(5);
         root.set_overflow(gtk::Overflow::Hidden);
         root.add_css_class("quiet-player-art-box");
 

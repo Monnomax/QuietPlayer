@@ -37,8 +37,7 @@ impl Timecodes {
         root.set_child(Some(&metadata));
 
         // The metadata remains centered against the entire InfoBox width.
-        metadata.set_margin_start(56);
-        metadata.set_margin_end(56);
+        metadata.add_css_class("quiet-player-info-metadata");
         metadata.set_halign(gtk::Align::Fill);
         metadata.set_hexpand(true);
         metadata.set_xalign(0.5);

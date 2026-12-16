@@ -11,7 +11,7 @@
 /* ------------------------------ MainBar ------------------------------ */
 
 .quiet-player-main-bar {
-    min-height: 61px;
+    min-height: 71px;
 }
 
 window.dark .quiet-player-main-bar {
@@ -26,6 +26,25 @@ window.light .quiet-player-main-bar {
 
 .quiet-player-info-box {
     border-radius: 10px;
+    margin-top: 10px;
+    margin-bottom: 10px;
+    margin-left: 10px;
+    margin-right: 60px;
+}
+
+.quiet-player-info-box:dir(rtl) {
+    margin-left: 55px;
+    margin-right: 5px;
+}
+
+.quiet-player-info-text {
+    margin-left: 10px;
+    margin-right: 10px;
+}
+
+.quiet-player-info-metadata {
+    margin-left: 56px;
+    margin-right: 56px;
 }
 
 window.dark .quiet-player-info-box {
@@ -65,6 +84,10 @@ window.light .quiet-player-info-box label.quiet-player-info-details {
 
 .quiet-player-art-box {
     border-radius: 10px;
+    margin-top: 10px;
+    margin-bottom: 10px;
+    margin-left: 0;
+    margin-right: 0;
 }
 
 window.dark .quiet-player-art-box {

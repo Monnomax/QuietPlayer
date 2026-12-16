@@ -25,10 +25,6 @@ impl InfoBox {
         root.set_hexpand(true);
         root.set_vexpand(false);
         root.set_size_request(0, -1);
-        root.set_margin_top(5);
-        root.set_margin_bottom(5);
-        root.set_margin_start(5);
-        root.set_margin_end(55);
         root.set_overflow(gtk::Overflow::Hidden);
         root.add_css_class("quiet-player-info-box");
 
@@ -36,8 +32,7 @@ impl InfoBox {
         text.set_hexpand(true);
         text.set_vexpand(true);
         text.set_valign(gtk::Align::Center);
-        text.set_margin_start(10);
-        text.set_margin_end(10);
+        text.add_css_class("quiet-player-info-text");
 
         let title = gtk::Label::new(None);
         title.set_halign(gtk::Align::Fill);
