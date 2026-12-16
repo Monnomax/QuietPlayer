@@ -449,7 +449,7 @@ fn render_track_rows(
         list_box.remove(&child);
     }
 
-    for track in tracks {
+    for (index, track) in tracks.iter().enumerate() {
         let row = gtk::ListBoxRow::new();
         row.set_activatable(false);
         let row_for_click = row.downgrade();
@@ -473,6 +473,11 @@ fn render_track_rows(
         });
         row.add_controller(click);
         row.add_css_class("quiet-player-track-row");
+        row.add_css_class(if index % 2 == 0 {
+            "quiet-player-track-row-odd"
+        } else {
+            "quiet-player-track-row-even"
+        });
         let file_path = track.path.to_string_lossy();
         crate::tooltips::set_tooltip_text(&row, Some(file_path.as_ref()));
 

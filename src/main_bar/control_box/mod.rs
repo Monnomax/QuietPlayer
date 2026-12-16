@@ -28,11 +28,10 @@ fn icon_button(icon_name: &str, tooltip: &str, css_class: &str) -> gtk::Button {
         .icon_name(icon_name)
         .has_frame(false)
         .focusable(false)
-        .hexpand(true)
-        .vexpand(true)
         .build();
     crate::tooltips::set_tooltip_text(&button, Some(tooltip));
     button.add_css_class("flat");
+    button.add_css_class("quiet-player-control-button");
     button.add_css_class(css_class);
     button
 }
@@ -76,14 +75,12 @@ impl ControlBox {
             "quiet-player-control-button-repeat",
         );
 
-        // Five adjacent 60 px buttons occupy 300 px, leaving 15 px on both sides.
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        row.set_size_request(300, 60);
         row.set_hexpand(false);
         row.set_vexpand(false);
         row.set_halign(gtk::Align::Center);
         row.set_valign(gtk::Align::Center);
-        row.set_homogeneous(true);
+        row.set_homogeneous(false);
         row.append(&shuffle);
         row.append(&previous);
         row.append(&play_pause);
