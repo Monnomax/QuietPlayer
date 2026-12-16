@@ -3,7 +3,7 @@ mod columns;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::glib;
@@ -20,6 +20,7 @@ pub struct TrackList {
     list_box: gtk::ListBox,
     empty_hint: gtk::Label,
     tracks: Rc<RefCell<Vec<TrackInfo>>>,
+    current_track_path: Rc<RefCell<Option<PathBuf>>>,
     visible_columns: Rc<RefCell<Vec<String>>>,
     column_widths: Rc<RefCell<HashMap<String, i32>>>,
     header: ColumnHeader,
@@ -51,6 +52,7 @@ impl TrackList {
 
         let on_track_activated: Rc<dyn Fn(PathBuf)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
+        let current_track_path = Rc::new(RefCell::new(None::<PathBuf>));
         let visible_columns = Rc::new(RefCell::new(load_visible_columns()));
         let column_widths = Rc::new(RefCell::new(columns::load_column_widths()));
         let auto_column_width_enabled = Rc::new(Cell::new(initial_auto_column_width));
@@ -75,6 +77,7 @@ impl TrackList {
         let columns_for_refresh = Rc::clone(&visible_columns);
         let widths_for_refresh = Rc::clone(&column_widths);
         let activate_for_refresh = Rc::clone(&on_track_activated);
+        let current_track_for_refresh = Rc::clone(&current_track_path);
         let header_grid_for_refresh = Rc::clone(&header_grid_slot);
         let header_scroll_for_refresh = Rc::clone(&header_scroll_slot);
         let auto_width_for_refresh = Rc::clone(&auto_column_width_enabled);
@@ -104,12 +107,14 @@ impl TrackList {
             }
             let current_tracks = tracks_for_refresh.borrow().clone();
             let current_widths = widths_for_refresh.borrow().clone();
+            let current_track_path = current_track_for_refresh.borrow().clone();
             render_track_rows(
                 &list_box,
                 &current_tracks,
                 &current_columns,
                 &current_widths,
                 &activate_for_refresh,
+                current_track_path.as_deref(),
             );
         });
 
@@ -134,6 +139,7 @@ impl TrackList {
         let widths_for_sort = Rc::clone(&column_widths);
         let list_box_for_sort = list_box.downgrade();
         let activate_for_sort = Rc::clone(&on_track_activated);
+        let current_track_for_sort = Rc::clone(&current_track_path);
         let on_sort_changed: Rc<dyn Fn()> = Rc::new(move || {
             let Some((sort_column, ascending)) = sort_state_for_sort.borrow().clone() else {
                 return;
@@ -154,12 +160,14 @@ impl TrackList {
             if let Some(list_box) = list_box_for_sort.upgrade() {
                 let current_columns = columns_for_sort.borrow().clone();
                 let current_widths = widths_for_sort.borrow().clone();
+                let current_track_path = current_track_for_sort.borrow().clone();
                 render_track_rows(
                     &list_box,
                     &tracks_snapshot,
                     &current_columns,
                     &current_widths,
                     &activate_for_sort,
+                    current_track_path.as_deref(),
                 );
             }
         });
@@ -248,6 +256,7 @@ impl TrackList {
             list_box,
             empty_hint,
             tracks,
+            current_track_path,
             visible_columns,
             column_widths,
             header,
@@ -313,6 +322,27 @@ impl TrackList {
         self.empty_hint.set_visible(true);
     }
 
+    pub fn set_current_track(&self, path: Option<&Path>) {
+        let path = path.map(Path::to_path_buf);
+        let mut current_track_path = self.current_track_path.borrow_mut();
+        if *current_track_path == path {
+            return;
+        }
+        *current_track_path = path.clone();
+        drop(current_track_path);
+
+        for (index, track) in self.tracks.borrow().iter().enumerate() {
+            let Some(row) = self.list_box.row_at_index(index as i32) else {
+                continue;
+            };
+            if path.as_deref() == Some(track.path.as_path()) {
+                row.add_css_class("quiet-player-track-row-playing");
+            } else {
+                row.remove_css_class("quiet-player-track-row-playing");
+            }
+        }
+    }
+
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
         let mut sorted_tracks = tracks.to_vec();
         if let Some((sort_column, ascending)) = self.sort_state.borrow().clone() {
@@ -329,12 +359,14 @@ impl TrackList {
         *self.tracks.borrow_mut() = sorted_tracks.clone();
         let visible_columns = self.visible_columns.borrow().clone();
         let column_widths = self.column_widths.borrow().clone();
+        let current_track_path = self.current_track_path.borrow().clone();
         render_track_rows(
             &self.list_box,
             &sorted_tracks,
             &visible_columns,
             &column_widths,
             &self.on_track_activated,
+            current_track_path.as_deref(),
         );
 
         if sorted_tracks.is_empty() {
@@ -444,6 +476,7 @@ fn render_track_rows(
     visible_columns: &[String],
     column_widths: &HashMap<String, i32>,
     on_track_activated: &Rc<dyn Fn(PathBuf)>,
+    current_track_path: Option<&Path>,
 ) {
     while let Some(child) = list_box.first_child() {
         list_box.remove(&child);
@@ -478,6 +511,9 @@ fn render_track_rows(
         } else {
             "quiet-player-track-row-even"
         });
+        if current_track_path == Some(track.path.as_path()) {
+            row.add_css_class("quiet-player-track-row-playing");
+        }
         let file_path = track.path.to_string_lossy();
         crate::tooltips::set_tooltip_text(&row, Some(file_path.as_ref()));
 

@@ -104,7 +104,7 @@ window.light .quiet-player-main-bar {
 }
 
 window.dark .quiet-player-info-box {
-    background-color: #323232;
+    background-color: #282828;
 }
 
 window.light .quiet-player-info-box {
@@ -112,7 +112,7 @@ window.light .quiet-player-info-box {
 }
 
 .quiet-player-info-box label.quiet-player-info-title {
-    font-size: 0.95em;
+    font-size: 12px;
     font-weight: 600;
 }
 
@@ -125,7 +125,7 @@ window.light .quiet-player-info-box label {
 }
 
 .quiet-player-info-box label.quiet-player-info-details {
-    font-size: 0.9em;
+    font-size: 12px;
 }
 
 window.dark .quiet-player-info-box label.quiet-player-info-details {
@@ -147,7 +147,7 @@ window.light .quiet-player-info-box label.quiet-player-info-details {
 }
 
 window.dark .quiet-player-art-box {
-    background-color: #323232;
+    background-color: #282828;
 }
 
 window.light .quiet-player-art-box {
@@ -157,7 +157,7 @@ window.light .quiet-player-art-box {
 /* ----------------------------- SearchBox ---------------------------- */
 
 window.dark .quiet-player-search-entry {
-    background-color: #323232;
+    background-color: #282828;
 }
 
 window.light .quiet-player-search-entry {
@@ -211,11 +211,11 @@ progressbar.quiet-player-progress > trough {
 }
 
 window.dark progressbar.quiet-player-progress > trough {
-    background-color: rgba(174, 168, 176, 0.5);
+    background-color: rgba(128, 239, 128, 0.1);
 }
 
 window.dark progressbar.quiet-player-progress > trough > progress {
-    background-color: rgba(174, 168, 176, 1);
+    background-color: rgba(128, 239, 128, 0.2);
 }
 
 window.light progressbar.quiet-player-progress > trough {
@@ -307,7 +307,7 @@ window.light .quiet-player-track-row label {
 }*/
 
 window.dark .quiet-player-track-row:hover {
-    background-color: rgba(174, 168, 176, 0.08);
+    background-color: rgba(128, 239, 128, 0.05);
 }
 
 /*window.light .quiet-player-track-row {
@@ -316,6 +316,16 @@ window.dark .quiet-player-track-row:hover {
 
 window.light .quiet-player-track-row:hover {
     background-color: rgba(70, 70, 78, 0.06);
+}
+
+window.dark .quiet-player-track-row-playing,
+window.dark .quiet-player-track-row-playing:hover {
+    background-color: rgba(128, 239, 128, 0.1);
+}
+
+window.light .quiet-player-track-row-playing,
+window.light .quiet-player-track-row-playing:hover {
+    background-color: #e6defa;
 }
 
 .quiet-player-empty-hint {

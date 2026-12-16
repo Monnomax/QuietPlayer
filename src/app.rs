@@ -351,6 +351,7 @@ fn show_window(
         initial_sort_state,
         initial_auto_column_width,
     );
+    track_list.set_current_track(controller.current_path().as_deref());
     root.append(track_list.widget());
     track_list.set_scanning();
     let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
@@ -484,6 +485,7 @@ fn show_window(
     let weak_window = window.downgrade();
     let bar_for_timer = main_bar.clone();
     let controller_for_timer = Rc::clone(&controller);
+    let track_list_for_timer = track_list.clone();
     let track_queue_for_timer = Rc::clone(&track_queue);
     let main_bar_slot_for_timer = Rc::clone(&main_bar_slot);
     glib::timeout_add_local(Duration::from_millis(150), move || {
@@ -492,6 +494,7 @@ fn show_window(
         }
         let snapshot = controller_for_timer.tick();
         bar_for_timer.update(&snapshot);
+        track_list_for_timer.set_current_track(controller_for_timer.current_path().as_deref());
 
         // Do not consume the completion event until the current library scan is ready.
         let queue_snapshot = track_queue_for_timer.borrow().clone();
