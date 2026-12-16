@@ -265,6 +265,7 @@ fn rebuild_header(
                 });
                 icon.set_pixel_size(16);
                 icon.set_valign(gtk::Align::Center);
+                icon.add_css_class("quiet-player-column-sort-icon");
                 content.append(&icon);
             }
         }
