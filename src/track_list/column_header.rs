@@ -29,6 +29,7 @@ impl ColumnHeader {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         root.set_hexpand(true);
         root.set_vexpand(false);
+        root.add_css_class("quiet-player-column-header-row");
 
         // Keep the actual column grid separate from the popover parent. This
         // keeps the context menu attached while header cells are rebuilt.

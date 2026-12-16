@@ -155,6 +155,16 @@ progressbar.quiet-player-progress > trough > progress {
 
 /* ----------------------------- TrackList ---------------------------- */
 
+window.dark .quiet-player-column-header-row,
+window.dark .quiet-player-column-header {
+    background-color: #1a1a1a;
+}
+
+window.light .quiet-player-column-header-row,
+window.light .quiet-player-column-header {
+    background-color: #eeeeef;
+}
+
 .quiet-player-column-header label {
     font-size: 0.85em;
     font-weight: 600;
