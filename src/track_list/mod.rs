@@ -185,7 +185,7 @@ impl TrackList {
         let header_scroll = gtk::ScrolledWindow::new();
         header_scroll.set_hexpand(true);
         header_scroll.set_vexpand(false);
-        header_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
+        header_scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
         header_scroll.set_hadjustment(Some(&horizontal_adjustment));
         header_scroll.set_child(Some(header.widget()));
         *header_scroll_slot.borrow_mut() = Some(header_scroll.downgrade());
