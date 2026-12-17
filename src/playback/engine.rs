@@ -14,6 +14,8 @@ fn create_player(
     output: &rodio::MixerDeviceSink,
     path: &Path,
     paused: bool,
+    volume: f32,
+    rate: f32,
 ) -> Result<(rodio::Player, Option<Duration>), Box<dyn Error>> {
     let file = File::open(path)?;
     // Both branches use BufReader<File>, so their Decoder types match.
@@ -31,6 +33,8 @@ fn create_player(
 
     let player = rodio::Player::connect_new(output.mixer());
     player.append(decoder);
+    player.set_volume(volume);
+    player.set_speed(rate);
     if paused {
         player.pause();
     }
@@ -38,9 +42,14 @@ fn create_player(
     Ok((player, duration))
 }
 
-fn start_playback(path: &Path, paused: bool) -> Result<AudioPlayback, Box<dyn Error>> {
+fn start_playback(
+    path: &Path,
+    paused: bool,
+    volume: f32,
+    rate: f32,
+) -> Result<AudioPlayback, Box<dyn Error>> {
     let output = rodio::DeviceSinkBuilder::open_default_sink()?;
-    let (player, duration) = create_player(&output, path, paused)?;
+    let (player, duration) = create_player(&output, path, paused, volume, rate)?;
     Ok(AudioPlayback {
         player,
         output,
@@ -52,16 +61,19 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
     let Some(path) = state.current_path.clone() else {
         return Ok(());
     };
+    let volume = state.volume;
+    let rate = state.rate;
 
     if let Some(playback) = state.playback.as_mut() {
-        let (player, duration) = create_player(&playback.output, &path, paused)?;
+        let (player, duration) = create_player(&playback.output, &path, paused, volume, rate)?;
         playback.player = player;
         playback.duration = duration;
     } else {
-        state.playback = Some(start_playback(&path, paused)?);
+        state.playback = Some(start_playback(&path, paused, volume, rate)?);
     }
 
     state.paused = paused;
+    state.stopped = false;
     state.finished_reported = false;
     state.finished_event_pending = false;
     Ok(())
@@ -120,16 +132,21 @@ impl PlaybackController {
     }
 
     fn open_track_with_paused(&self, path: &Path, paused: bool) -> Result<(), Box<dyn Error>> {
+        let (volume, rate) = {
+            let state = self.state.borrow();
+            (state.volume, state.rate)
+        };
         {
             let mut state = self.state.borrow_mut();
             state.playback = None;
             state.current_path = Some(path.to_path_buf());
             state.paused = paused;
+            state.stopped = false;
             state.finished_reported = false;
             state.finished_event_pending = false;
         }
 
-        match start_playback(path, paused) {
+        match start_playback(path, paused, volume, rate) {
             Ok(playback) => {
                 self.state.borrow_mut().playback = Some(playback);
                 Ok(())
@@ -138,6 +155,7 @@ impl PlaybackController {
                 let mut state = self.state.borrow_mut();
                 state.current_path = None;
                 state.paused = false;
+                state.stopped = false;
                 Err(error)
             }
         }
@@ -146,6 +164,26 @@ impl PlaybackController {
     pub fn toggle_play_pause(&self) {
         let mut state = self.state.borrow_mut();
         if state.current_path.is_none() {
+            return;
+        }
+
+        if state.stopped {
+            let needs_restart = state
+                .playback
+                .as_ref()
+                .map(|playback| playback.player.empty())
+                .unwrap_or(true);
+            if needs_restart {
+                if let Err(error) = restart_current_track(&mut state, false) {
+                    eprintln!("Quiet Player: could not resume stopped track: {error}");
+                }
+            } else {
+                if let Some(playback) = state.playback.as_ref() {
+                    playback.player.play();
+                }
+                state.paused = false;
+                state.stopped = false;
+            }
             return;
         }
 
@@ -170,6 +208,143 @@ impl PlaybackController {
             }
             state.paused = !state.paused;
         }
+    }
+
+    /// Start or resume the current track. Rewinds a completed track before playing.
+    pub fn play(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.current_path.is_none() {
+            return;
+        }
+
+        if state.stopped {
+            let needs_restart = state
+                .playback
+                .as_ref()
+                .map(|playback| playback.player.empty())
+                .unwrap_or(true);
+            if needs_restart {
+                if let Err(error) = restart_current_track(&mut state, false) {
+                    eprintln!("Quiet Player: could not resume stopped track: {error}");
+                }
+            } else {
+                if let Some(playback) = state.playback.as_ref() {
+                    playback.player.play();
+                }
+                state.paused = false;
+                state.stopped = false;
+            }
+            return;
+        }
+
+        let needs_restart = state
+            .playback
+            .as_ref()
+            .map(|playback| playback.player.empty())
+            .unwrap_or(true);
+        if needs_restart {
+            if let Err(error) = restart_current_track(&mut state, false) {
+                eprintln!("Quiet Player: could not start playback: {error}");
+            }
+            return;
+        }
+
+        if state.paused {
+            if let Some(playback) = state.playback.as_ref() {
+                playback.player.play();
+            }
+            state.paused = false;
+            state.stopped = false;
+        }
+    }
+
+    /// Pause the current track without toggling an already paused player.
+    pub fn pause(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.current_path.is_none() || state.paused || state.stopped {
+            return;
+        }
+        let should_pause = state
+            .playback
+            .as_ref()
+            .is_some_and(|playback| !playback.player.empty());
+        if should_pause {
+            if let Some(playback) = state.playback.as_ref() {
+                playback.player.pause();
+            }
+            state.paused = true;
+        }
+    }
+
+    /// Stop playback but retain the selected track so a later Play starts it again.
+    pub fn stop_for_mpris(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.current_path.is_none() {
+            return;
+        }
+        if let Err(error) = restart_current_track(&mut state, true) {
+            eprintln!("Quiet Player: could not stop playback cleanly: {error}");
+            if let Some(playback) = state.playback.as_ref() {
+                playback.player.pause();
+            }
+        }
+        state.paused = true;
+        state.stopped = true;
+    }
+
+    pub fn set_shuffle_enabled(&self, enabled: bool) {
+        self.state.borrow_mut().shuffle_enabled = enabled;
+    }
+
+    pub fn set_repeat_mode(&self, mode: RepeatMode) {
+        self.state.borrow_mut().repeat_mode = mode;
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        let volume = volume.clamp(0.0, 1.0);
+        let mut state = self.state.borrow_mut();
+        state.volume = volume;
+        if let Some(playback) = state.playback.as_ref() {
+            playback.player.set_volume(volume);
+        }
+    }
+
+    pub fn set_rate(&self, rate: f32) {
+        let rate = rate.clamp(0.5, 2.0);
+        let mut state = self.state.borrow_mut();
+        state.rate = rate;
+        if let Some(playback) = state.playback.as_ref() {
+            playback.player.set_speed(rate);
+        }
+    }
+
+    /// Seek to an absolute position supplied by an MPRIS client.
+    pub fn seek_to(&self, position: Duration) {
+        seek_to_position(&mut self.state.borrow_mut(), position);
+    }
+
+    /// Positive microseconds seek forward; negative values seek backward.
+    pub fn seek_relative_micros(&self, offset_micros: i64) {
+        let mut state = self.state.borrow_mut();
+        let Some(playback) = state.playback.as_ref() else {
+            return;
+        };
+        let Some(duration) = playback.duration else {
+            return;
+        };
+        let current = if playback.player.empty() {
+            duration
+        } else {
+            playback.player.get_pos()
+        };
+        let target = if offset_micros >= 0 {
+            current
+                .saturating_add(Duration::from_micros(offset_micros as u64))
+                .min(duration)
+        } else {
+            current.saturating_sub(Duration::from_micros(offset_micros.unsigned_abs()))
+        };
+        seek_to_position(&mut state, target);
     }
 
     pub fn previous(&self) {
@@ -282,6 +457,7 @@ impl PlaybackController {
         state.playback = None;
         state.current_path = None;
         state.paused = false;
+        state.stopped = false;
         state.finished_reported = false;
         state.finished_event_pending = false;
     }
@@ -315,11 +491,15 @@ impl PlaybackController {
         PlaybackSnapshot {
             has_track,
             is_playing: playing,
+            is_paused: has_track && state.paused && !state.stopped,
+            is_stopped: has_track && state.stopped,
             shuffle_enabled: state.shuffle_enabled,
             repeat_mode: state.repeat_mode,
             position,
             duration,
             progress_fraction,
+            volume: state.volume,
+            rate: state.rate,
         }
     }
 }

@@ -6,7 +6,10 @@ use lofty::tag::Accessor;
 #[derive(Debug, Clone, Default)]
 pub struct TrackMetadata {
     pub title: String,
+    pub artist: String,
+    pub album: String,
     pub artist_album: String,
+    pub track_number: Option<u32>,
 }
 
 /// Read common tags. If the title tag is missing, use the file name.
@@ -21,7 +24,10 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
     let Ok(tagged_file) = lofty::read_from_path(path) else {
         return TrackMetadata {
             title: fallback_title,
+            artist: String::new(),
+            album: String::new(),
             artist_album: String::new(),
+            track_number: None,
         };
     };
 
@@ -31,7 +37,10 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
     else {
         return TrackMetadata {
             title: fallback_title,
+            artist: String::new(),
+            album: String::new(),
             artist_album: String::new(),
+            track_number: None,
         };
     };
 
@@ -51,6 +60,8 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_default();
 
+    let track_number = tag.track();
+
     let artist_album = match (artist.as_str(), album.as_str()) {
         ("", "") => String::new(),
         (artist, "") => artist.to_owned(),
@@ -60,6 +71,9 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
 
     TrackMetadata {
         title,
+        artist,
+        album,
         artist_album,
+        track_number,
     }
 }

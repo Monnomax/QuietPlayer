@@ -54,8 +54,11 @@ pub(crate) struct PlaybackState {
     pub(crate) playback: Option<AudioPlayback>,
     pub(crate) current_path: Option<PathBuf>,
     pub(crate) paused: bool,
+    pub(crate) stopped: bool,
     pub(crate) shuffle_enabled: bool,
     pub(crate) repeat_mode: RepeatMode,
+    pub(crate) volume: f32,
+    pub(crate) rate: f32,
     pub(crate) finished_reported: bool,
     pub(crate) finished_event_pending: bool,
 }
@@ -66,20 +69,27 @@ impl Default for PlaybackState {
             playback: None,
             current_path: None,
             paused: false,
+            stopped: false,
             shuffle_enabled: false,
             repeat_mode: RepeatMode::Off,
+            volume: 1.0,
+            rate: 1.0,
             finished_reported: false,
             finished_event_pending: false,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlaybackSnapshot {
     pub has_track: bool,
     pub is_playing: bool,
+    pub is_paused: bool,
+    pub is_stopped: bool,
     pub shuffle_enabled: bool,
     pub repeat_mode: RepeatMode,
+    pub volume: f32,
+    pub rate: f32,
     pub position: Duration,
     pub duration: Option<Duration>,
     pub progress_fraction: f64,

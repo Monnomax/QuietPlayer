@@ -15,6 +15,7 @@ use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
 use crate::media::library::{library_sources_modified, scan_library_sources, TrackInfo};
 use crate::media::metadata::read_track_metadata;
+use crate::mpris::MprisServer;
 use crate::playback::{PlaybackController, PlaybackQueue};
 use crate::settings::SettingsWindow;
 use crate::tool_bar::ToolBar;
@@ -288,10 +289,49 @@ fn show_window(
         })
     };
 
+    let on_open_uri: Rc<dyn Fn(&str)> = {
+        let controller = Rc::clone(&controller);
+        let queue = Rc::clone(&playback_queue);
+        let main_bar_slot = Rc::clone(&main_bar_slot);
+        Rc::new(move |uri| {
+            let file = gio::File::for_uri(uri);
+            let Some(path) = file.path().filter(|path| path.is_file()) else {
+                eprintln!("Quiet Player: MPRIS requested an unavailable local file: {uri}");
+                return;
+            };
+            let snapshot = controller.snapshot();
+            let current_path = controller.current_path();
+            let mut queue = queue.borrow_mut();
+            queue.set_shuffle_enabled(snapshot.shuffle_enabled, current_path.as_deref());
+            queue.select_track(&path);
+            drop(queue);
+            open_track(&controller, &main_bar_slot, &path);
+        })
+    };
+    let weak_window_for_mpris = window.downgrade();
+    let on_raise: Rc<dyn Fn()> = Rc::new(move || {
+        if let Some(window) = weak_window_for_mpris.upgrade() {
+            window.present();
+        }
+    });
+    let mpris_server = match MprisServer::new(
+        Rc::clone(&controller),
+        Rc::clone(&on_previous_track),
+        Rc::clone(&on_next_track),
+        on_open_uri,
+        on_raise,
+    ) {
+        Ok(server) => Some(Rc::new(server)),
+        Err(error) => {
+            eprintln!("Quiet Player: MPRIS initialization failed: {error}");
+            None
+        }
+    };
+
     let main_bar = MainBar::new(
         Rc::clone(&controller),
-        on_previous_track,
-        on_next_track,
+        Rc::clone(&on_previous_track),
+        Rc::clone(&on_next_track),
         on_stop,
     );
     main_bar.set_remaining_mode(app_state.borrow().right_timecode_remaining);
@@ -485,6 +525,7 @@ fn show_window(
     let playback_queue_ready_for_timer = Rc::clone(&playback_queue_ready);
     let queue_order_revision_for_timer = Rc::clone(&queue_order_revision);
     let main_bar_slot_for_timer = Rc::clone(&main_bar_slot);
+    let mpris_for_timer = mpris_server.clone();
     glib::timeout_add_local(Duration::from_millis(150), move || {
         if weak_window.upgrade().is_none() {
             return glib::ControlFlow::Break;
@@ -518,6 +559,16 @@ fn show_window(
                     open_track(&controller_for_timer, &main_bar_slot_for_timer, &next_path);
                 }
             }
+        }
+
+        if let Some(server) = mpris_for_timer.as_ref() {
+            let latest_snapshot = controller_for_timer.snapshot();
+            let latest_path = controller_for_timer.current_path();
+            server.update(
+                latest_snapshot,
+                latest_path.as_deref(),
+                playback_queue_ready_for_timer.get(),
+            );
         }
 
         glib::ControlFlow::Continue
