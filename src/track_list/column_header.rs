@@ -110,7 +110,7 @@ impl ColumnHeader {
                         visible.retain(|existing| existing != &id);
                     }
 
-                    columns::sort_visible_columns(&mut visible);
+                    // Newly enabled columns are appended; existing user order is preserved.
                     if let Err(error) = columns::save_visible_columns(&visible) {
                         eprintln!("Quiet Player: не вдалося зберегти видимі колонки: {error}");
                     }
@@ -243,7 +243,7 @@ fn rebuild_header(
         content.set_vexpand(true);
         content.set_halign(gtk::Align::Fill);
         content.set_valign(gtk::Align::Fill);
-        content.set_cursor_from_name(Some("pointer"));
+        content.set_cursor_from_name(Some("grab"));
 
         let label = gtk::Label::new(Some(column.label));
         label.set_halign(gtk::Align::Fill);
@@ -271,26 +271,31 @@ fn rebuild_header(
         }
 
         let column_id = column.id.to_owned();
+
+        // A normal click sorts. GtkDragSource claims the pointer sequence only
+        // after the drag threshold is crossed, so the two interactions coexist.
+        let click = gtk::GestureClick::new();
+        click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let column_id_for_sort = column_id.clone();
         let grid_for_sort = root.clone();
         let visible_columns_for_sort = Rc::clone(visible_columns);
         let sort_state_for_sort = Rc::clone(sort_state);
         let widths_for_sort = Rc::clone(column_widths);
         let on_columns_changed_for_sort = Rc::clone(on_columns_changed);
         let on_column_width_changed_for_sort = Rc::clone(on_column_width_changed);
-        let on_sort_changed = Rc::clone(on_sort_changed);
+        let on_sort_changed_for_sort = Rc::clone(on_sort_changed);
         let auto_width_for_sort = Rc::clone(auto_width_enabled);
         let handles_for_sort = Rc::clone(resize_handles);
-        let click = gtk::GestureClick::new();
-        click.set_button(gtk::gdk::BUTTON_PRIMARY);
-        click.set_propagation_phase(gtk::PropagationPhase::Capture);
-        click.connect_pressed(move |gesture, _press_count, _x, _y| {
-            let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
+        click.connect_released(move |_gesture, _press_count, _x, _y| {
             let mut state = sort_state_for_sort.borrow_mut();
             let ascending = match state.as_ref() {
-                Some((active, previous_ascending)) if active == &column_id => !*previous_ascending,
+                Some((active, previous_ascending)) if active == &column_id_for_sort => {
+                    !*previous_ascending
+                }
                 _ => true,
             };
-            *state = Some((column_id.clone(), ascending));
+            *state = Some((column_id_for_sort.clone(), ascending));
             drop(state);
 
             let visible_columns = visible_columns_for_sort.borrow().clone();
@@ -302,13 +307,94 @@ fn rebuild_header(
                 &widths_for_sort,
                 &on_columns_changed_for_sort,
                 &on_column_width_changed_for_sort,
-                &on_sort_changed,
+                &on_sort_changed_for_sort,
                 &auto_width_for_sort,
                 &handles_for_sort,
             );
-            on_sort_changed();
+            on_sort_changed_for_sort();
         });
         content.add_controller(click);
+
+        // A local GestureDrag reorders the header directly. It avoids GTK's
+        // cross-widget content negotiation, which is unnecessary for an
+        // in-process column move. The resize grip remains a separate overlay.
+        let reorder_drag = gtk::GestureDrag::new();
+        reorder_drag.set_button(gtk::gdk::BUTTON_PRIMARY);
+        reorder_drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+        let content_for_drag_begin = content.downgrade();
+        reorder_drag.connect_drag_begin(move |gesture, _start_x, _start_y| {
+            let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
+            if let Some(content) = content_for_drag_begin.upgrade() {
+                content.set_opacity(0.62);
+                content.set_cursor_from_name(Some("grabbing"));
+            }
+        });
+
+        let source_column_id = column_id.clone();
+        let content_for_drag_end = content.downgrade();
+        let grid_for_drag_end = root.clone();
+        let visible_columns_for_drag_end = Rc::clone(visible_columns);
+        let sort_state_for_drag_end = Rc::clone(sort_state);
+        let widths_for_drag_end = Rc::clone(column_widths);
+        let on_columns_changed_for_drag_end = Rc::clone(on_columns_changed);
+        let on_column_width_changed_for_drag_end = Rc::clone(on_column_width_changed);
+        let on_sort_changed_for_drag_end = Rc::clone(on_sort_changed);
+        let auto_width_for_drag_end = Rc::clone(auto_width_enabled);
+        let handles_for_drag_end = Rc::clone(resize_handles);
+
+        reorder_drag.connect_drag_end(move |gesture, offset_x, offset_y| {
+            let Some(content) = content_for_drag_end.upgrade() else {
+                return;
+            };
+            content.set_opacity(1.0);
+            content.set_cursor_from_name(Some("grab"));
+
+            let Some((start_x, start_y)) = gesture.start_point() else {
+                return;
+            };
+            let pointer =
+                gtk::graphene::Point::new((start_x + offset_x) as f32, (start_y + offset_y) as f32);
+            let Some(pointer) = content.compute_point(&grid_for_drag_end, &pointer) else {
+                return;
+            };
+
+            // Accept a drop only while the pointer is over the header row.
+            if pointer.y() < 0.0 || pointer.y() > grid_for_drag_end.height() as f32 {
+                return;
+            }
+
+            let current_columns = visible_columns_for_drag_end.borrow().clone();
+            let mut insertion_index = current_columns.len();
+            for index in 0..current_columns.len() {
+                let Some(target_cell) = grid_for_drag_end.child_at(index as i32, 0) else {
+                    continue;
+                };
+                let Some(bounds) = target_cell.compute_bounds(&grid_for_drag_end) else {
+                    continue;
+                };
+                let midpoint = bounds.x() + bounds.width() / 2.0;
+                if pointer.x() < midpoint {
+                    insertion_index = index;
+                    break;
+                }
+            }
+
+            apply_visible_column_reorder(
+                &visible_columns_for_drag_end,
+                &source_column_id,
+                insertion_index,
+                &grid_for_drag_end,
+                &sort_state_for_drag_end,
+                &widths_for_drag_end,
+                &on_columns_changed_for_drag_end,
+                &on_column_width_changed_for_drag_end,
+                &on_sort_changed_for_drag_end,
+                &auto_width_for_drag_end,
+                &handles_for_drag_end,
+            );
+        });
+        content.add_controller(reorder_drag);
         cell.set_child(Some(&content));
 
         // The resize grip is an overlay: it does not consume column width and
@@ -395,15 +481,54 @@ fn rebuild_header(
 
         let tooltip = match current_sort.as_ref() {
             Some((active, true)) if active.as_str() == column.id => {
-                "Натисніть, щоб сортувати за спаданням"
+                "Перетягніть, щоб змінити порядок; натисніть, щоб сортувати за спаданням"
             }
             Some((active, false)) if active.as_str() == column.id => {
-                "Натисніть, щоб сортувати за зростанням"
+                "Перетягніть, щоб змінити порядок; натисніть, щоб сортувати за зростанням"
             }
-            _ => "Сортувати за зростанням",
+            _ => "Перетягніть, щоб змінити порядок; натисніть, щоб сортувати за зростанням",
         };
         crate::tooltips::set_tooltip_text(&content, Some(tooltip));
 
         root.attach(&cell, index as i32, 0, 1, 1);
     }
+}
+
+fn apply_visible_column_reorder(
+    visible_columns: &Rc<RefCell<Vec<String>>>,
+    source_column_id: &str,
+    insertion_index: usize,
+    root: &gtk::Grid,
+    sort_state: &Rc<RefCell<Option<(String, bool)>>>,
+    column_widths: &Rc<RefCell<HashMap<String, i32>>>,
+    on_columns_changed: &Rc<dyn Fn()>,
+    on_column_width_changed: &Rc<dyn Fn(&str, i32)>,
+    on_sort_changed: &Rc<dyn Fn()>,
+    auto_width_enabled: &Rc<Cell<bool>>,
+    resize_handles: &Rc<RefCell<Vec<gtk::Widget>>>,
+) {
+    let mut reordered = visible_columns.borrow().clone();
+    if !columns::move_visible_column(&mut reordered, source_column_id, insertion_index) {
+        return;
+    }
+
+    if let Err(error) = columns::save_visible_columns(&reordered) {
+        eprintln!("Quiet Player: не вдалося зберегти порядок колонок: {error}");
+        return;
+    }
+
+    *visible_columns.borrow_mut() = reordered.clone();
+    rebuild_header(
+        root,
+        &reordered,
+        visible_columns,
+        sort_state,
+        column_widths,
+        on_columns_changed,
+        on_column_width_changed,
+        on_sort_changed,
+        auto_width_enabled,
+        resize_handles,
+    );
+    on_columns_changed();
 }

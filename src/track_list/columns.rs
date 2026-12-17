@@ -482,7 +482,7 @@ pub fn load_visible_columns() -> Vec<String> {
     if visible.is_empty() {
         default_visible_columns()
     } else {
-        sort_visible_columns(&mut visible);
+        // The saved file is ordered exactly as the user arranged the columns.
         visible
     }
 }
@@ -495,19 +495,42 @@ pub fn save_visible_columns(visible: &[String]) -> io::Result<()> {
     fs::write(file, visible.join("\n"))
 }
 
-pub fn sort_visible_columns(visible: &mut Vec<String>) {
-    visible.sort_by_key(|id| {
-        COLUMNS
-            .iter()
-            .position(|column| column.id == id.as_str())
-            .unwrap_or(usize::MAX)
-    });
+/// Move a visible column to an insertion slot in the original list.
+/// `insertion_index` ranges from 0 (before the first column) to `len` (after
+/// the last column). The order of all other columns is preserved.
+pub fn move_visible_column(
+    visible: &mut Vec<String>,
+    column_id: &str,
+    insertion_index: usize,
+) -> bool {
+    let Some(source_index) = visible.iter().position(|id| id.as_str() == column_id) else {
+        return false;
+    };
+
+    let mut reordered = visible.clone();
+    let column = reordered.remove(source_index);
+    let target_index = insertion_index.min(visible.len());
+    let destination_index = (if target_index > source_index {
+        target_index - 1
+    } else {
+        target_index
+    })
+    .min(reordered.len());
+
+    if destination_index == source_index {
+        return false;
+    }
+
+    reordered.insert(destination_index, column);
+    *visible = reordered;
+    true
 }
 
+/// Resolve visible column specifications in the persisted user-defined order.
 pub fn visible_specs(visible: &[String]) -> Vec<&'static ColumnSpec> {
-    COLUMNS
+    visible
         .iter()
-        .filter(|column| visible.iter().any(|id| id.as_str() == column.id))
+        .filter_map(|id| COLUMNS.iter().find(|column| column.id == id.as_str()))
         .collect()
 }
 
@@ -700,7 +723,7 @@ fn columns_file() -> PathBuf {
 
 #[cfg(test)]
 mod track_disc_number_tests {
-    use super::{column_value, compare_tracks};
+    use super::{column_value, compare_tracks, move_visible_column, visible_specs};
     use crate::media::library::TrackInfo;
     use std::cmp::Ordering;
     use std::path::PathBuf;
@@ -764,5 +787,49 @@ mod track_disc_number_tests {
         let ten = track(Some(10), Some(10));
         assert_eq!(compare_tracks(&two, &ten, "track_number"), Ordering::Less);
         assert_eq!(compare_tracks(&two, &ten, "disc_number"), Ordering::Less);
+    }
+
+    #[test]
+    fn visible_columns_keep_the_user_defined_order() {
+        let visible = vec!["album".to_owned(), "title".to_owned(), "artist".to_owned()];
+        let ids: Vec<&str> = visible_specs(&visible)
+            .into_iter()
+            .map(|column| column.id)
+            .collect();
+        assert_eq!(ids, vec!["album", "title", "artist"]);
+    }
+
+    #[test]
+    fn visible_column_can_be_moved_to_another_position() {
+        let mut visible = vec![
+            "title".to_owned(),
+            "artist".to_owned(),
+            "album".to_owned(),
+            "duration".to_owned(),
+        ];
+
+        assert!(move_visible_column(&mut visible, "duration", 1));
+        assert_eq!(
+            visible,
+            vec![
+                "title".to_owned(),
+                "duration".to_owned(),
+                "artist".to_owned(),
+                "album".to_owned(),
+            ],
+        );
+
+        let append_index = visible.len();
+        assert!(move_visible_column(&mut visible, "title", append_index));
+        assert_eq!(
+            visible,
+            vec![
+                "duration".to_owned(),
+                "artist".to_owned(),
+                "album".to_owned(),
+                "title".to_owned(),
+            ],
+        );
+        assert!(!move_visible_column(&mut visible, "missing", 0));
     }
 }

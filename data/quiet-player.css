@@ -113,11 +113,11 @@ window.light .quiet-player-info-box {
 
 .quiet-player-info-box label.quiet-player-info-title {
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 900;
 }
 
 window.dark .quiet-player-info-box label {
-    color: #f2f2f3;
+    color: #aaaaaa;
 }
 
 window.light .quiet-player-info-box label {
@@ -129,7 +129,7 @@ window.light .quiet-player-info-box label {
 }
 
 window.dark .quiet-player-info-box label.quiet-player-info-details {
-    color: #c3c3c8;
+    color: #a0a0a0;
 }
 
 window.light .quiet-player-info-box label.quiet-player-info-details {
@@ -302,20 +302,22 @@ window.light .quiet-player-track-row label {
     color: #252529;
 }
 
-/*window.dark .quiet-player-track-row {
-    border-bottom: 1px solid #323232;
-}*/
-
 window.dark .quiet-player-track-row:hover {
-    background-color: rgba(128, 239, 128, 0.05);
+    background-color: rgba(128, 239, 128, 0.01);
 }
-
-/*window.light .quiet-player-track-row {
-    border-bottom: 1px solid rgba(70, 70, 78, 0.13);
-}*/
 
 window.light .quiet-player-track-row:hover {
     background-color: rgba(70, 70, 78, 0.06);
+}
+
+window.dark .quiet-player-track-row:selected,
+window.dark .quiet-player-track-row:selected:hover {
+    background-color: rgba(128, 239, 128, 0.05);
+}
+
+window.light .quiet-player-track-row:selected,
+window.light .quiet-player-track-row:selected:hover {
+    background-color: rgba(70, 70, 78, 0.14);
 }
 
 window.dark .quiet-player-track-row-playing,
