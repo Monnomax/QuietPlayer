@@ -612,6 +612,66 @@ pub fn compare_tracks(left: &TrackInfo, right: &TrackInfo, id: &str) -> Ordering
     }
 }
 
+// quiet-player-album-disc-track-sort
+/// Sort albums in the selected direction, but keep tracks inside each album
+/// in natural playback order: disc number, track number, title, then file path.
+/// A missing disc number is treated as disc 1; unnumbered tracks follow numbered ones.
+pub fn compare_tracks_for_sort(
+    left: &TrackInfo,
+    right: &TrackInfo,
+    id: &str,
+    ascending: bool,
+) -> Ordering {
+    if id != "album" {
+        let ordering = compare_tracks(left, right, id);
+        return if ascending {
+            ordering
+        } else {
+            ordering.reverse()
+        };
+    }
+
+    let album_order = natural_cmp(&left.album, &right.album);
+    let album_order = if ascending {
+        album_order
+    } else {
+        album_order.reverse()
+    };
+
+    album_order
+        // When album titles are equal, keep releases by Album Artist together.
+        // Fall back to the track artist when the Album Artist tag is absent.
+        .then_with(|| natural_cmp(album_artist_for_sort(left), album_artist_for_sort(right)))
+        // These tie-breakers deliberately remain ascending even for descending album order.
+        .then_with(|| {
+            left.disc_number
+                .unwrap_or(1)
+                .cmp(&right.disc_number.unwrap_or(1))
+        })
+        .then_with(|| compare_optional_track_numbers(left.track_number, right.track_number))
+        .then_with(|| natural_cmp(&left.title, &right.title))
+        .then_with(|| left.path.cmp(&right.path))
+}
+
+fn album_artist_for_sort(track: &TrackInfo) -> &str {
+    track
+        .metadata
+        .get("album_artist")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(track.artist.as_str())
+}
+
+fn compare_optional_track_numbers(left: Option<u32>, right: Option<u32>) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
 fn parse_duration(value: &str) -> Option<u64> {
     let mut total = 0_u64;
     let mut parts = value.split(':').peekable();
@@ -723,7 +783,9 @@ fn columns_file() -> PathBuf {
 
 #[cfg(test)]
 mod track_disc_number_tests {
-    use super::{column_value, compare_tracks, move_visible_column, visible_specs};
+    use super::{
+        column_value, compare_tracks, compare_tracks_for_sort, move_visible_column, visible_specs,
+    };
     use crate::media::library::TrackInfo;
     use std::cmp::Ordering;
     use std::path::PathBuf;
@@ -787,6 +849,105 @@ mod track_disc_number_tests {
         let ten = track(Some(10), Some(10));
         assert_eq!(compare_tracks(&two, &ten, "track_number"), Ordering::Less);
         assert_eq!(compare_tracks(&two, &ten, "disc_number"), Ordering::Less);
+    }
+
+    fn album_track(
+        album_artist: &str,
+        album: &str,
+        disc_number: Option<u32>,
+        track_number: Option<u32>,
+        title: &str,
+    ) -> TrackInfo {
+        let mut item = track(track_number, disc_number);
+        item.title = title.to_owned();
+        item.artist = album_artist.to_owned();
+        item.album = album.to_owned();
+        item.metadata
+            .insert("album_artist".to_owned(), album_artist.to_owned());
+        item
+    }
+
+    #[test]
+    fn album_sort_uses_disc_and_track_numbers_instead_of_title_order() {
+        let mut tracks = vec![
+            album_track("The Band", "A Great Album", Some(2), Some(1), "Second Disc"),
+            album_track("The Band", "A Great Album", Some(1), Some(10), "Track Ten"),
+            album_track("The Band", "A Great Album", Some(1), Some(2), "Track Two"),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", true));
+
+        let titles: Vec<&str> = tracks.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, vec!["Track Two", "Track Ten", "Second Disc"]);
+    }
+
+    #[test]
+    fn descending_album_sort_does_not_reverse_track_order_inside_an_album() {
+        let mut tracks = vec![
+            album_track("The Band", "Alpha", Some(1), Some(1), "Alpha Track"),
+            album_track("The Band", "Zulu", Some(2), Some(1), "Disc Two Track One"),
+            album_track("The Band", "Zulu", Some(1), Some(10), "Track Ten"),
+            album_track("The Band", "Zulu", Some(1), Some(2), "Track Two"),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", false));
+
+        let ordered: Vec<(&str, &str)> = tracks
+            .iter()
+            .map(|item| (item.album.as_str(), item.title.as_str()))
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                ("Zulu", "Track Two"),
+                ("Zulu", "Track Ten"),
+                ("Zulu", "Disc Two Track One"),
+                ("Alpha", "Alpha Track"),
+            ]
+        );
+    }
+
+    #[test]
+    fn album_sort_uses_album_artist_as_a_tie_breaker_and_missing_disc_defaults_to_one() {
+        let mut tracks = vec![
+            album_track("B Artist", "Same Album", Some(1), Some(1), "B Artist Track"),
+            album_track(
+                "A Artist",
+                "Same Album",
+                Some(2),
+                Some(1),
+                "A Artist Disc Two",
+            ),
+            album_track("A Artist", "Same Album", None, Some(2), "A Artist Disc One"),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", true));
+
+        let ordered: Vec<(&str, &str)> = tracks
+            .iter()
+            .map(|item| (item.artist.as_str(), item.title.as_str()))
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                ("A Artist", "A Artist Disc One"),
+                ("A Artist", "A Artist Disc Two"),
+                ("B Artist", "B Artist Track"),
+            ]
+        );
+    }
+
+    #[test]
+    fn album_sort_places_tracks_without_track_numbers_after_numbered_tracks() {
+        let mut tracks = vec![
+            album_track("The Band", "Album", Some(1), None, "Unnumbered"),
+            album_track("The Band", "Album", Some(1), Some(2), "Number Two"),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", true));
+
+        let titles: Vec<&str> = tracks.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, vec!["Number Two", "Unnumbered"]);
     }
 
     #[test]

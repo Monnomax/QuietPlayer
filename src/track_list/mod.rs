@@ -150,12 +150,7 @@ impl TrackList {
 
             let mut current_tracks = tracks_for_sort.borrow_mut();
             current_tracks.sort_by(|left, right| {
-                let ordering = columns::compare_tracks(left, right, &sort_column);
-                if ascending {
-                    ordering
-                } else {
-                    ordering.reverse()
-                }
+                columns::compare_tracks_for_sort(left, right, &sort_column, ascending)
             });
             let tracks_snapshot = current_tracks.clone();
             drop(current_tracks);
@@ -368,12 +363,7 @@ impl TrackList {
         let mut sorted_tracks = tracks.to_vec();
         if let Some((sort_column, ascending)) = self.sort_state.borrow().clone() {
             sorted_tracks.sort_by(|left, right| {
-                let ordering = columns::compare_tracks(left, right, &sort_column);
-                if ascending {
-                    ordering
-                } else {
-                    ordering.reverse()
-                }
+                columns::compare_tracks_for_sort(left, right, &sort_column, ascending)
             });
         }
 
