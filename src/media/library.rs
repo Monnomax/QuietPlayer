@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -7,6 +7,7 @@ use adw::gio;
 use adw::gio::prelude::*;
 use lofty::prelude::{Accessor, AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
+use lofty::tag::ItemKey;
 
 #[derive(Clone, Debug)]
 pub struct TrackInfo {
@@ -14,6 +15,10 @@ pub struct TrackInfo {
     pub title: String,
     pub artist: String,
     pub album: String,
+    pub track_number: Option<u32>,
+    pub disc_number: Option<u32>,
+    /// Normalized metadata values keyed by the track-list column identifier.
+    pub metadata: HashMap<String, String>,
     pub duration: String,
 }
 
@@ -144,29 +149,158 @@ fn read_track_info(path: PathBuf) -> TrackInfo {
     let mut title = fallback_title;
     let mut artist = String::new();
     let mut album = String::new();
+    let mut track_number = None;
+    let mut disc_number = None;
     let mut duration_seconds = 0_u64;
+    let mut metadata = HashMap::new();
 
     if let Ok(tagged_file) = Probe::open(&path).and_then(|probe| probe.read()) {
-        duration_seconds = tagged_file.properties().duration().as_secs();
+        let properties = tagged_file.properties();
+        duration_seconds = properties.duration().as_secs();
 
-        if let Some(tag) = tagged_file
+        // Preserve the numeric fields used by the dedicated columns and sorting.
+        track_number = tagged_file
             .primary_tag()
-            .or_else(|| tagged_file.first_tag())
+            .and_then(|tag| tag.track())
+            .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.track()));
+        disc_number = tagged_file
+            .primary_tag()
+            .and_then(|tag| tag.disk())
+            .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.disk()));
+
+        // Read the three common text fields with the same primary/secondary
+        // fallback as the extended metadata fields.
+        title = first_tag_value(&tagged_file, ItemKey::TrackTitle).unwrap_or(title);
+        artist = first_tag_value(&tagged_file, ItemKey::TrackArtist).unwrap_or_default();
+        album = first_tag_value(&tagged_file, ItemKey::AlbumTitle).unwrap_or_default();
+
+        // One metadata collector for all tag-backed columns. Each field prefers
+        // the primary tag and falls back to secondary tags when necessary.
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "album_artist",
+            &[ItemKey::AlbumArtist],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "year_date",
+            &[ItemKey::RecordingDate, ItemKey::ReleaseDate, ItemKey::Year],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "original_year",
+            &[ItemKey::OriginalReleaseDate],
+        );
+        insert_tag_value(&mut metadata, &tagged_file, "genre", &[ItemKey::Genre]);
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "composer",
+            &[ItemKey::Composer],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "lyricist",
+            &[ItemKey::Lyricist],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "conductor",
+            &[ItemKey::Conductor],
+        );
+        insert_tag_value(&mut metadata, &tagged_file, "remixer", &[ItemKey::Remixer]);
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "producer",
+            &[ItemKey::Producer],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "label",
+            &[ItemKey::Label, ItemKey::Publisher],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "catalog_number",
+            &[ItemKey::CatalogNumber],
+        );
+        insert_tag_value(&mut metadata, &tagged_file, "isrc", &[ItemKey::Isrc]);
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "language",
+            &[ItemKey::Language],
+        );
+        insert_tag_value(&mut metadata, &tagged_file, "mood", &[ItemKey::Mood]);
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "compilation",
+            &[ItemKey::FlagCompilation],
+        );
+        insert_tag_value(&mut metadata, &tagged_file, "comment", &[ItemKey::Comment]);
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "bpm",
+            &[ItemKey::Bpm, ItemKey::IntegerBpm],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "initial_key",
+            &[ItemKey::InitialKey],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "replaygain_track",
+            &[ItemKey::ReplayGainTrackGain],
+        );
+        insert_tag_value(
+            &mut metadata,
+            &tagged_file,
+            "replaygain_album",
+            &[ItemKey::ReplayGainAlbumGain],
+        );
+
+        // Existence columns are deliberately represented as Yes/No, not by
+        // exposing the potentially very large lyrics or image payloads.
+        let has_lyrics = has_tag_item(&tagged_file, ItemKey::Lyrics)
+            || has_tag_item(&tagged_file, ItemKey::UnsyncLyrics);
+        metadata.insert(
+            "lyrics".to_owned(),
+            if has_lyrics { "Так" } else { "Ні" }.to_owned(),
+        );
+        let has_cover_art = tagged_file.tags().iter().any(|tag| tag.picture_count() > 0);
+        metadata.insert(
+            "cover_art".to_owned(),
+            if has_cover_art { "Так" } else { "Ні" }.to_owned(),
+        );
+
+        // Technical properties are supplied by Lofty separately from text tags.
+        if let Some(value) = properties
+            .audio_bitrate()
+            .or_else(|| properties.overall_bitrate())
         {
-            if let Some(value) = tag.title() {
-                let value = value.trim();
-                if !value.is_empty() {
-                    title = value.to_owned();
-                }
-            }
-            artist = tag
-                .artist()
-                .map(|value| value.trim().to_owned())
-                .unwrap_or_default();
-            album = tag
-                .album()
-                .map(|value| value.trim().to_owned())
-                .unwrap_or_default();
+            metadata.insert("bitrate".to_owned(), format!("{value} kb/s"));
+        }
+        if let Some(value) = properties.sample_rate() {
+            metadata.insert("sample_rate".to_owned(), format!("{value} Hz"));
+        }
+        if let Some(value) = properties.bit_depth() {
+            metadata.insert("bit_depth".to_owned(), format!("{value} bit"));
+        }
+        if let Some(value) = properties.channels() {
+            metadata.insert("channels".to_owned(), value.to_string());
         }
     }
 
@@ -175,8 +309,49 @@ fn read_track_info(path: PathBuf) -> TrackInfo {
         title,
         artist,
         album,
+        track_number,
+        disc_number,
+        metadata,
         duration: format_duration(duration_seconds),
     }
+}
+
+fn insert_tag_value(
+    output: &mut HashMap<String, String>,
+    tagged_file: &lofty::file::TaggedFile,
+    column_id: &str,
+    keys: &[ItemKey],
+) {
+    if let Some(value) = keys
+        .iter()
+        .find_map(|key| first_tag_value(tagged_file, *key))
+    {
+        output.insert(column_id.to_owned(), value);
+    }
+}
+
+fn has_tag_item(tagged_file: &lofty::file::TaggedFile, key: ItemKey) -> bool {
+    tagged_file
+        .primary_tag()
+        .is_some_and(|tag| tag.get(key).is_some())
+        || tagged_file.tags().iter().any(|tag| tag.get(key).is_some())
+}
+
+fn first_tag_value(tagged_file: &lofty::file::TaggedFile, key: ItemKey) -> Option<String> {
+    let from_primary = tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.get_string(key))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    from_primary.or_else(|| {
+        tagged_file.tags().iter().find_map(|tag| {
+            tag.get_string(key)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        })
+    })
 }
 
 fn format_duration(seconds: u64) -> String {

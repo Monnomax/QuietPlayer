@@ -516,6 +516,14 @@ pub fn column_value(track: &TrackInfo, id: &str) -> String {
         "title" => track.title.clone(),
         "artist" => track.artist.clone(),
         "album" => track.album.clone(),
+        "track_number" => track
+            .track_number
+            .map(|number| number.to_string())
+            .unwrap_or_else(|| "—".to_owned()),
+        "disc_number" => track
+            .disc_number
+            .map(|number| number.to_string())
+            .unwrap_or_else(|| "—".to_owned()),
         "duration" => track.duration.clone(),
         "file_name" => track
             .path
@@ -542,14 +550,27 @@ pub fn column_value(track: &TrackInfo, id: &str) -> String {
             .extension()
             .map(|value| value.to_string_lossy().to_ascii_uppercase())
             .unwrap_or_else(|| "—".to_owned()),
-        // These columns are registered now; their tag/statistic collectors will be
-        // connected incrementally. A dash makes unavailable data explicit.
-        _ => "—".to_owned(),
+        "compilation" => track
+            .metadata
+            .get(id)
+            .map(|value| match value.trim() {
+                "1" | "true" | "TRUE" => "Так".to_owned(),
+                "0" | "false" | "FALSE" => "Ні".to_owned(),
+                other => other.to_owned(),
+            })
+            .unwrap_or_else(|| "—".to_owned()),
+        _ => track
+            .metadata
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| "—".to_owned()),
     }
 }
 
 pub fn compare_tracks(left: &TrackInfo, right: &TrackInfo, id: &str) -> Ordering {
     match id {
+        "track_number" => left.track_number.cmp(&right.track_number),
+        "disc_number" => left.disc_number.cmp(&right.disc_number),
         "duration" => match (
             parse_duration(&left.duration),
             parse_duration(&right.duration),
@@ -675,4 +696,73 @@ fn columns_file() -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("quiet-player").join("visible-columns.txt")
+}
+
+#[cfg(test)]
+mod track_disc_number_tests {
+    use super::{column_value, compare_tracks};
+    use crate::media::library::TrackInfo;
+    use std::cmp::Ordering;
+    use std::path::PathBuf;
+
+    fn track(track_number: Option<u32>, disc_number: Option<u32>) -> TrackInfo {
+        TrackInfo {
+            path: PathBuf::from("/tmp/quiet-player-test.flac"),
+            title: "Test".to_owned(),
+            artist: "Artist".to_owned(),
+            album: "Album".to_owned(),
+            track_number,
+            disc_number,
+            metadata: std::collections::HashMap::new(),
+            duration: "1:00".to_owned(),
+        }
+    }
+
+    #[test]
+    fn track_and_disc_number_columns_display_values() {
+        let item = track(Some(12), Some(2));
+        assert_eq!(column_value(&item, "track_number"), "12");
+        assert_eq!(column_value(&item, "disc_number"), "2");
+    }
+
+    #[test]
+    fn missing_track_and_disc_numbers_display_a_dash() {
+        let item = track(None, None);
+        assert_eq!(column_value(&item, "track_number"), "—");
+        assert_eq!(column_value(&item, "disc_number"), "—");
+    }
+
+    #[test]
+    fn generic_metadata_columns_display_collected_values() {
+        let mut item = track(Some(12), Some(2));
+        item.metadata
+            .insert("album_artist".to_owned(), "Album Artist".to_owned());
+        item.metadata.insert("genre".to_owned(), "Rock".to_owned());
+        item.metadata
+            .insert("bitrate".to_owned(), "320 kb/s".to_owned());
+        item.metadata.insert("lyrics".to_owned(), "Так".to_owned());
+        assert_eq!(column_value(&item, "album_artist"), "Album Artist");
+        assert_eq!(column_value(&item, "genre"), "Rock");
+        assert_eq!(column_value(&item, "bitrate"), "320 kb/s");
+        assert_eq!(column_value(&item, "lyrics"), "Так");
+    }
+
+    #[test]
+    fn compilation_flag_is_localized() {
+        let mut item = track(None, None);
+        item.metadata
+            .insert("compilation".to_owned(), "1".to_owned());
+        assert_eq!(column_value(&item, "compilation"), "Так");
+        item.metadata
+            .insert("compilation".to_owned(), "0".to_owned());
+        assert_eq!(column_value(&item, "compilation"), "Ні");
+    }
+
+    #[test]
+    fn track_and_disc_numbers_sort_numerically() {
+        let two = track(Some(2), Some(2));
+        let ten = track(Some(10), Some(10));
+        assert_eq!(compare_tracks(&two, &ten, "track_number"), Ordering::Less);
+        assert_eq!(compare_tracks(&two, &ten, "disc_number"), Ordering::Less);
+    }
 }

@@ -259,9 +259,9 @@ fn rebuild_header(
         if let Some((active_column, ascending)) = current_sort.as_ref() {
             if active_column.as_str() == column.id {
                 let icon = gtk::Image::from_icon_name(if *ascending {
-                    "view-sort-ascending-symbolic"
+                    "arrow-up-tiny-symbolic"
                 } else {
-                    "view-sort-descending-symbolic"
+                    "arrow-down-tiny-symbolic"
                 });
                 icon.set_pixel_size(16);
                 icon.set_valign(gtk::Align::Center);
