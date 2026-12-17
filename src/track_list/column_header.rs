@@ -209,6 +209,17 @@ impl ColumnHeader {
     }
 }
 
+fn set_header_surface_cursor(widget: &gtk::Widget, name: Option<&str>) {
+    let Some(surface) = gtk::prelude::WidgetExt::native(widget)
+        .and_then(|native| gtk::prelude::NativeExt::surface(&native))
+    else {
+        return;
+    };
+
+    let cursor = name.and_then(|cursor_name| gtk::gdk::Cursor::from_name(cursor_name, None));
+    gtk::gdk::prelude::SurfaceExt::set_cursor(&surface, cursor.as_ref());
+}
+
 fn rebuild_header(
     root: &gtk::Grid,
     visible: &[String],
@@ -243,7 +254,7 @@ fn rebuild_header(
         content.set_vexpand(true);
         content.set_halign(gtk::Align::Fill);
         content.set_valign(gtk::Align::Fill);
-        content.set_cursor_from_name(Some("grab"));
+        content.set_cursor_from_name(Some("default"));
 
         let label = gtk::Label::new(Some(column.label));
         label.set_halign(gtk::Align::Fill);
@@ -287,6 +298,20 @@ fn rebuild_header(
         let on_sort_changed_for_sort = Rc::clone(on_sort_changed);
         let auto_width_for_sort = Rc::clone(auto_width_enabled);
         let handles_for_sort = Rc::clone(resize_handles);
+
+        let content_for_cursor_press = content.downgrade();
+        click.connect_pressed(move |_gesture, _press_count, _x, _y| {
+            if let Some(content) = content_for_cursor_press.upgrade() {
+                set_header_surface_cursor(content.upcast_ref(), Some("grabbing"));
+            }
+        });
+        let content_for_cursor_release = content.downgrade();
+        click.connect_released(move |_gesture, _press_count, _x, _y| {
+            if let Some(content) = content_for_cursor_release.upgrade() {
+                set_header_surface_cursor(content.upcast_ref(), None);
+            }
+        });
+
         click.connect_released(move |_gesture, _press_count, _x, _y| {
             let mut state = sort_state_for_sort.borrow_mut();
             let ascending = match state.as_ref() {
@@ -327,7 +352,7 @@ fn rebuild_header(
             let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
             if let Some(content) = content_for_drag_begin.upgrade() {
                 content.set_opacity(0.62);
-                content.set_cursor_from_name(Some("grabbing"));
+                set_header_surface_cursor(content.upcast_ref(), Some("grabbing"));
             }
         });
 
@@ -348,7 +373,7 @@ fn rebuild_header(
                 return;
             };
             content.set_opacity(1.0);
-            content.set_cursor_from_name(Some("grab"));
+            set_header_surface_cursor(content.upcast_ref(), None);
 
             let Some((start_x, start_y)) = gesture.start_point() else {
                 return;
