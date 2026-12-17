@@ -10,6 +10,8 @@ use super::state::{
     AudioPlayback, PlaybackController, PlaybackSnapshot, PlaybackState, RepeatMode,
 };
 
+const TRACK_END_TOLERANCE: Duration = Duration::from_millis(500);
+
 fn create_player(
     output: &rodio::MixerDeviceSink,
     path: &Path,
@@ -18,16 +20,27 @@ fn create_player(
     rate: f32,
 ) -> Result<(rodio::Player, Option<Duration>), Box<dyn Error>> {
     let file = File::open(path)?;
-    // Both branches use BufReader<File>, so their Decoder types match.
-    // M4A/MP4 gets an explicit container hint; other formats keep auto-detection.
-    let reader = BufReader::new(file);
+    // Symphonia needs the real file length for reliable backward/random seeking.
+    let byte_len = file.metadata()?.len();
     let decoder = match path.extension().and_then(|extension| extension.to_str()) {
         Some(extension)
             if extension.eq_ignore_ascii_case("m4a") || extension.eq_ignore_ascii_case("mp4") =>
         {
-            rodio::Decoder::new_mp4(reader)?
+            // MP4 needs an explicit container hint and seekable input.
+            // Keep this branch as-is: M4A backward seeking is already working.
+            let reader = BufReader::new(file);
+            rodio::Decoder::builder()
+                .with_data(reader)
+                .with_byte_len(byte_len)
+                .with_seekable(true)
+                .with_mime_type("audio/mp4")
+                .build()?
         }
-        _ => rodio::Decoder::try_from(reader)?,
+        _ => {
+            // IMPORTANT: pass File, not BufReader<File>.
+            // Rodio's TryFrom<File> sets byte_len and seekable=true automatically.
+            rodio::Decoder::try_from(file)?
+        }
     };
     let duration = decoder.total_duration();
 
@@ -88,6 +101,30 @@ fn seek_to_position(state: &mut PlaybackState, position: Duration) {
         return;
     };
     let target = position.min(duration);
+
+    // For an exact seek to 00:00, recreate the current source instead of
+    // relying on the decoder's exact-zero seek behavior. Keep the selected
+    // track and preserve Playing/Paused/Stopped state.
+    if target.is_zero() {
+        let already_at_start = state.playback.as_ref().is_some_and(|playback| {
+            !playback.player.empty() && playback.player.get_pos().is_zero()
+        });
+
+        if !already_at_start {
+            let was_stopped = state.stopped;
+            let was_paused = state.paused || was_stopped;
+            if let Err(error) = restart_current_track(state, was_paused) {
+                eprintln!(
+                    "Quiet Player: could not restart track at beginning after seeking: {error}"
+                );
+                return;
+            }
+            state.stopped = was_stopped;
+        }
+
+        return;
+    }
+
     let player_is_empty = state
         .playback
         .as_ref()
@@ -332,11 +369,7 @@ impl PlaybackController {
         let Some(duration) = playback.duration else {
             return;
         };
-        let current = if playback.player.empty() {
-            duration
-        } else {
-            playback.player.get_pos()
-        };
+        let current = playback.player.get_pos();
         let target = if offset_micros >= 0 {
             current
                 .saturating_add(Duration::from_micros(offset_micros as u64))
@@ -392,11 +425,7 @@ impl PlaybackController {
         let Some(duration) = playback.duration else {
             return;
         };
-        let current = if playback.player.empty() {
-            duration
-        } else {
-            playback.player.get_pos()
-        };
+        let current = playback.player.get_pos();
         let target = if seconds >= 0 {
             current
                 .saturating_add(Duration::from_secs(seconds as u64))
@@ -407,30 +436,62 @@ impl PlaybackController {
         seek_to_position(&mut state, target);
     }
 
-    /// Called by the UI timer. Detects a completed track and handles Repeat One.
-    /// Repeat All is advanced by the application using the current library order.
+    /// Called by the UI timer. Distinguishes a real end from a source that
+    /// became empty before its last reported playback position reached the end.
     pub fn tick(&self) -> PlaybackSnapshot {
         {
             let mut state = self.state.borrow_mut();
-            let track_finished = !state.paused
-                && state
-                    .playback
-                    .as_ref()
-                    .map(|playback| playback.player.empty())
-                    .unwrap_or(false);
+            let playback_status = state.playback.as_ref().map(|playback| {
+                (
+                    playback.player.empty(),
+                    playback.player.get_pos(),
+                    playback.duration,
+                )
+            });
 
-            if track_finished && !state.finished_reported {
-                if state.repeat_mode == RepeatMode::One {
-                    if let Err(error) = restart_current_track(&mut state, false) {
-                        eprintln!("Quiet Player: repeat failed: {error}");
-                        state.repeat_mode = RepeatMode::Off;
-                        state.paused = true;
-                        state.finished_reported = true;
+            if let Some((true, position, duration)) = playback_status {
+                if !state.paused && !state.stopped {
+                    let reached_end = duration
+                        .map(|duration| position >= duration.saturating_sub(TRACK_END_TOLERANCE))
+                        .unwrap_or(true);
+
+                    if reached_end {
+                        if !state.finished_reported {
+                            if state.repeat_mode == RepeatMode::One {
+                                if let Err(error) = restart_current_track(&mut state, false) {
+                                    eprintln!("Quiet Player: repeat failed: {error}");
+                                    state.repeat_mode = RepeatMode::Off;
+                                    state.paused = true;
+                                    state.finished_reported = true;
+                                }
+                            } else {
+                                // Report completion once. Keep it pending until the UI has a scanned queue.
+                                state.finished_reported = true;
+                                state.finished_event_pending = true;
+                            }
+                        }
+                    } else {
+                        // A seek can leave the source queue empty on some decoder paths.
+                        // Restore the same track at its last known position instead of
+                        // interpreting that state as natural completion and advancing the queue.
+                        let target = duration
+                            .map(|duration| position.min(duration))
+                            .unwrap_or(position);
+                        if let Err(error) = restart_current_track(&mut state, false) {
+                            eprintln!(
+                                "Quiet Player: recovery after premature source exhaustion failed: {error}"
+                            );
+                            state.paused = true;
+                        } else if !target.is_zero() {
+                            if let Some(playback) = state.playback.as_ref() {
+                                if let Err(error) = playback.player.try_seek(target) {
+                                    eprintln!(
+                                        "Quiet Player: could not restore position after recovery: {error}"
+                                    );
+                                }
+                            }
+                        }
                     }
-                } else {
-                    // Report completion once. Keep it pending until the UI has a scanned queue.
-                    state.finished_reported = true;
-                    state.finished_event_pending = true;
                 }
             }
         }
@@ -467,12 +528,16 @@ impl PlaybackController {
         let has_track = state.current_path.is_some() && state.playback.is_some();
         let (position, duration, playing) = if let Some(playback) = state.playback.as_ref() {
             let empty = playback.player.empty();
-            let position = if empty {
-                playback
-                    .duration
-                    .unwrap_or_else(|| playback.player.get_pos())
-            } else {
-                playback.player.get_pos()
+            let reported_position = playback.player.get_pos();
+            let position = match playback.duration {
+                Some(duration)
+                    if empty
+                        && reported_position >= duration.saturating_sub(TRACK_END_TOLERANCE) =>
+                {
+                    duration
+                }
+                Some(duration) => reported_position.min(duration),
+                None => reported_position,
             };
             (position, playback.duration, !state.paused && !empty)
         } else {

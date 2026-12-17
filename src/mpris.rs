@@ -422,7 +422,7 @@ impl MprisServer {
             return;
         }
 
-        let parameters = (PLAYER_INTERFACE, changed, Vec::<String>::new()).to_variant();
+        let parameters = properties_changed_parameters(changed);
         if let Err(error) = self.connection.emit_signal(
             None,
             OBJECT_PATH,
@@ -433,6 +433,16 @@ impl MprisServer {
             eprintln!("Quiet Player: failed to publish MPRIS property changes: {error}");
         }
     }
+}
+
+fn properties_changed_parameters(changed: glib::Variant) -> glib::Variant {
+    // A Variant inside ToVariant tuple conversion would be wrapped in `v`.
+    // D-Bus PropertiesChanged requires the dictionary directly: (sa{sv}as).
+    glib::Variant::tuple_from_iter([
+        PLAYER_INTERFACE.to_variant(),
+        changed,
+        Vec::<String>::new().to_variant(),
+    ])
 }
 
 impl Drop for MprisServer {
@@ -548,8 +558,11 @@ fn navigate_preserving_pause(controller: &PlaybackController, navigate: &Rc<dyn 
 
 #[cfg(test)]
 mod tests {
-    use super::{duration_to_mpris_time, loop_status, track_id, NO_TRACK_ID};
+    use super::{
+        duration_to_mpris_time, loop_status, properties_changed_parameters, track_id, NO_TRACK_ID,
+    };
     use crate::playback::RepeatMode;
+    use adw::glib;
     use std::path::Path;
     use std::time::Duration;
 
@@ -574,5 +587,14 @@ mod tests {
         assert_eq!(loop_status(RepeatMode::Off), "None");
         assert_eq!(loop_status(RepeatMode::One), "Track");
         assert_eq!(loop_status(RepeatMode::All), "Playlist");
+    }
+
+    #[test]
+    fn properties_changed_uses_standard_dbus_signature() {
+        let changed = glib::VariantDict::new(None);
+        changed.insert("PlaybackStatus", "Playing");
+
+        let parameters = properties_changed_parameters(changed.end());
+        assert_eq!(parameters.type_().as_str(), "(sa{sv}as)");
     }
 }
