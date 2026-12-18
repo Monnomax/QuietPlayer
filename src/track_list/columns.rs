@@ -613,44 +613,125 @@ pub fn compare_tracks(left: &TrackInfo, right: &TrackInfo, id: &str) -> Ordering
 }
 
 // quiet-player-album-disc-track-sort
-/// Sort albums in the selected direction, but keep tracks inside each album
-/// in natural playback order: disc number, track number, title, then file path.
-/// A missing disc number is treated as disc 1; unnumbered tracks follow numbered ones.
+/// Sort a single selected column. Album sorting keeps tracks within each album
+/// in natural playback order (disc, track, title, path).
+// quiet-player-title-track-number-sort
+/// Apply the selected direction to an ordinary comparison result.
+fn apply_sort_direction(ordering: Ordering, ascending: bool) -> Ordering {
+    if ascending {
+        ordering
+    } else {
+        ordering.reverse()
+    }
+}
+
+/// The Title column represents playback order, not the text of the title:
+/// disc number first, then numeric track number. Unnumbered tracks stay last
+/// in either direction. The text title is only a deterministic tie-breaker.
+fn compare_track_number_key(left: &TrackInfo, right: &TrackInfo, ascending: bool) -> Ordering {
+    let disc_order = left
+        .disc_number
+        .unwrap_or(1)
+        .cmp(&right.disc_number.unwrap_or(1));
+    let disc_order = apply_sort_direction(disc_order, ascending);
+
+    let track_order = compare_optional_track_numbers_for_direction(
+        left.track_number,
+        right.track_number,
+        ascending,
+    );
+
+    let title_order = apply_sort_direction(natural_cmp(&left.title, &right.title), ascending);
+
+    disc_order
+        .then(track_order)
+        .then(title_order)
+        .then_with(|| left.path.cmp(&right.path))
+}
+
+fn compare_optional_track_numbers_for_direction(
+    left: Option<u32>,
+    right: Option<u32>,
+    ascending: bool,
+) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => apply_sort_direction(left.cmp(&right), ascending),
+        // Keep unnumbered tracks at the end for both directions.
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Sort one selected column. Album sorts by release year and keeps tracks
+/// inside an album in ascending playback order. Title sorts by disc/track no.
 pub fn compare_tracks_for_sort(
     left: &TrackInfo,
     right: &TrackInfo,
     id: &str,
     ascending: bool,
 ) -> Ordering {
-    if id != "album" {
-        let ordering = compare_tracks(left, right, id);
-        return if ascending {
-            ordering
-        } else {
-            ordering.reverse()
-        };
+    match id {
+        "title" => compare_track_number_key(left, right, ascending),
+        "album" => compare_album_group_key(left, right, ascending)
+            .then_with(|| {
+                left.disc_number
+                    .unwrap_or(1)
+                    .cmp(&right.disc_number.unwrap_or(1))
+            })
+            .then_with(|| compare_optional_track_numbers(left.track_number, right.track_number))
+            .then_with(|| natural_cmp(&left.title, &right.title))
+            .then_with(|| left.path.cmp(&right.path)),
+        _ => apply_sort_direction(compare_tracks(left, right, id), ascending),
+    }
+}
+
+/// Compare ordered criteria one at a time. Each key resolves only its own
+/// field; this lets Title refine an already-matched Artist and Album group.
+pub fn compare_tracks_for_sort_criteria(
+    left: &TrackInfo,
+    right: &TrackInfo,
+    criteria: &[(String, bool)],
+) -> Ordering {
+    if criteria.len() == 1 {
+        let (column, ascending) = &criteria[0];
+        return compare_tracks_for_sort(left, right, column, *ascending);
     }
 
-    let album_order = natural_cmp(&left.album, &right.album);
-    let album_order = if ascending {
-        album_order
-    } else {
-        album_order.reverse()
+    for (column, ascending) in criteria {
+        let ordering = match column.as_str() {
+            "album" => compare_album_group_key(left, right, *ascending),
+            "title" => compare_track_number_key(left, right, *ascending),
+            _ => apply_sort_direction(compare_tracks(left, right, column), *ascending),
+        };
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+
+    Ordering::Equal
+}
+
+/// Album groups use release year first; undated albums stay last in either
+/// direction. Equal years are resolved alphabetically by Album Artist and title.
+fn compare_album_group_key(left: &TrackInfo, right: &TrackInfo, ascending: bool) -> Ordering {
+    let year_order = match (release_year_for_sort(left), release_year_for_sort(right)) {
+        (Some(left_year), Some(right_year)) => {
+            let ordering = left_year.cmp(&right_year);
+            if ascending {
+                ordering
+            } else {
+                ordering.reverse()
+            }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
     };
 
-    album_order
-        // When album titles are equal, keep releases by Album Artist together.
-        // Fall back to the track artist when the Album Artist tag is absent.
+    year_order
         .then_with(|| natural_cmp(album_artist_for_sort(left), album_artist_for_sort(right)))
-        // These tie-breakers deliberately remain ascending even for descending album order.
-        .then_with(|| {
-            left.disc_number
-                .unwrap_or(1)
-                .cmp(&right.disc_number.unwrap_or(1))
-        })
-        .then_with(|| compare_optional_track_numbers(left.track_number, right.track_number))
-        .then_with(|| natural_cmp(&left.title, &right.title))
-        .then_with(|| left.path.cmp(&right.path))
+        .then_with(|| natural_cmp(&left.album, &right.album))
 }
 
 fn album_artist_for_sort(track: &TrackInfo) -> &str {
@@ -661,6 +742,23 @@ fn album_artist_for_sort(track: &TrackInfo) -> &str {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(track.artist.as_str())
+}
+
+// Extract the first plausible four-digit year from values such as 1998 or 1998-10-05.
+// Delimiters are ignored, so common ISO dates and locale-specific date strings work too.
+fn release_year_for_sort(track: &TrackInfo) -> Option<u32> {
+    let value = track.metadata.get("year_date")?;
+
+    value
+        .split(|character: char| !character.is_ascii_digit())
+        .find_map(|part| {
+            if part.len() != 4 {
+                return None;
+            }
+
+            let year = part.parse::<u32>().ok()?;
+            (1000..=2999).contains(&year).then_some(year)
+        })
 }
 
 fn compare_optional_track_numbers(left: Option<u32>, right: Option<u32>) -> Ordering {
@@ -890,6 +988,12 @@ mod track_disc_number_tests {
             album_track("The Band", "Zulu", Some(1), Some(2), "Track Two"),
         ];
 
+        for item in &mut tracks {
+            let year = if item.album == "Zulu" { "1990" } else { "1980" };
+            item.metadata
+                .insert("year_date".to_owned(), year.to_owned());
+        }
+
         tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", false));
 
         let ordered: Vec<(&str, &str)> = tracks
@@ -992,5 +1096,330 @@ mod track_disc_number_tests {
             ],
         );
         assert!(!move_visible_column(&mut visible, "missing", 0));
+    }
+}
+
+#[cfg(test)]
+mod album_year_sort_tests {
+    use super::{compare_tracks_for_sort, release_year_for_sort};
+    use crate::media::library::TrackInfo;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn album_track(
+        artist: &str,
+        album: &str,
+        year_date: Option<&str>,
+        disc_number: Option<u32>,
+        track_number: Option<u32>,
+        title: &str,
+    ) -> TrackInfo {
+        let mut metadata = HashMap::new();
+        metadata.insert("album_artist".to_owned(), artist.to_owned());
+        if let Some(year) = year_date {
+            metadata.insert("year_date".to_owned(), year.to_owned());
+        }
+
+        TrackInfo {
+            path: PathBuf::from(format!("/tmp/{artist}-{album}-{title}.flac")),
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            album: album.to_owned(),
+            track_number,
+            disc_number,
+            metadata,
+            duration: "1:00".to_owned(),
+        }
+    }
+
+    #[test]
+    fn ascending_album_sort_uses_year_artist_and_album_name() {
+        let mut tracks = vec![
+            album_track(
+                "Artist B",
+                "Beta",
+                Some("1990-01-02"),
+                Some(1),
+                Some(1),
+                "B",
+            ),
+            album_track("Artist A", "Zulu", Some("1990"), Some(1), Some(1), "Z"),
+            album_track(
+                "Artist A",
+                "Alpha",
+                Some("1990-12-30"),
+                Some(1),
+                Some(1),
+                "A",
+            ),
+            album_track("Artist A", "Older", Some("1988"), Some(1), Some(1), "O"),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", true));
+
+        let ordered: Vec<(&str, &str)> = tracks
+            .iter()
+            .map(|item| (item.artist.as_str(), item.album.as_str()))
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                ("Artist A", "Older"),
+                ("Artist A", "Alpha"),
+                ("Artist A", "Zulu"),
+                ("Artist B", "Beta"),
+            ]
+        );
+    }
+
+    #[test]
+    fn descending_year_sort_keeps_disc_and_track_order_ascending() {
+        let mut tracks = vec![
+            album_track("The Band", "Older", Some("1987"), Some(1), Some(1), "Old"),
+            album_track(
+                "The Band",
+                "Newer",
+                Some("2020"),
+                Some(2),
+                Some(1),
+                "Disc Two",
+            ),
+            album_track(
+                "The Band",
+                "Newer",
+                Some("2020"),
+                Some(1),
+                Some(10),
+                "Track Ten",
+            ),
+            album_track(
+                "The Band",
+                "Newer",
+                Some("2020"),
+                Some(1),
+                Some(2),
+                "Track Two",
+            ),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", false));
+
+        let ordered: Vec<(&str, &str)> = tracks
+            .iter()
+            .map(|item| (item.album.as_str(), item.title.as_str()))
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                ("Newer", "Track Two"),
+                ("Newer", "Track Ten"),
+                ("Newer", "Disc Two"),
+                ("Older", "Old"),
+            ]
+        );
+    }
+
+    #[test]
+    fn albums_without_a_year_stay_at_the_end_in_both_directions() {
+        let mut tracks = vec![
+            album_track("Artist", "No year", None, Some(1), Some(1), "Missing"),
+            album_track("Artist", "New", Some("2020"), Some(1), Some(1), "New"),
+            album_track("Artist", "Old", Some("1990"), Some(1), Some(1), "Old"),
+        ];
+        // An Original Year value alone must not be used as the album's release year.
+        tracks[0]
+            .metadata
+            .insert("original_year".to_owned(), "1965".to_owned());
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", true));
+        assert_eq!(
+            tracks.last().map(|item| item.album.as_str()),
+            Some("No year")
+        );
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "album", false));
+        assert_eq!(
+            tracks.last().map(|item| item.album.as_str()),
+            Some("No year")
+        );
+    }
+
+    #[test]
+    fn year_parser_accepts_years_and_full_dates_but_rejects_unusable_values() {
+        let full_date = album_track("Artist", "Album", Some("1998-10-05"), None, None, "Track");
+        let plain_year = album_track("Artist", "Album", Some("2004"), None, None, "Track");
+        let invalid = album_track("Artist", "Album", Some("unknown"), None, None, "Track");
+
+        assert_eq!(release_year_for_sort(&full_date), Some(1998));
+        assert_eq!(release_year_for_sort(&plain_year), Some(2004));
+        assert_eq!(release_year_for_sort(&invalid), None);
+    }
+}
+
+#[cfg(test)]
+mod multi_sort_tests {
+    use super::compare_tracks_for_sort_criteria;
+    use crate::media::library::TrackInfo;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn track(artist: &str, album: &str, year: &str, title: &str) -> TrackInfo {
+        let mut metadata = HashMap::new();
+        metadata.insert("album_artist".to_owned(), artist.to_owned());
+        metadata.insert("year_date".to_owned(), year.to_owned());
+        TrackInfo {
+            path: PathBuf::from(format!("/tmp/{artist}-{album}-{title}.flac")),
+            title: title.to_owned(),
+            artist: artist.to_owned(),
+            album: album.to_owned(),
+            track_number: None,
+            disc_number: None,
+            metadata,
+            duration: "1:00".to_owned(),
+        }
+    }
+
+    #[test]
+    fn artist_album_title_criteria_are_applied_in_priority_order() {
+        let criteria = vec![
+            ("artist".to_owned(), true),
+            ("album".to_owned(), true),
+            ("title".to_owned(), true),
+        ];
+        let mut tracks = vec![
+            track("Artist B", "Later", "2015", "Second"),
+            track("Artist A", "Newest", "2020", "Newest song"),
+            track("Artist A", "Older", "1990", "Zulu"),
+            track("Artist A", "Older", "1990", "Alpha"),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort_criteria(left, right, &criteria));
+
+        let actual: Vec<(&str, &str, &str)> = tracks
+            .iter()
+            .map(|item| {
+                (
+                    item.artist.as_str(),
+                    item.album.as_str(),
+                    item.title.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            vec![
+                ("Artist A", "Older", "Alpha"),
+                ("Artist A", "Older", "Zulu"),
+                ("Artist A", "Newest", "Newest song"),
+                ("Artist B", "Later", "Second"),
+            ]
+        );
+    }
+
+    #[test]
+    fn secondary_album_direction_does_not_reverse_primary_artist_order() {
+        let criteria = vec![("artist".to_owned(), true), ("album".to_owned(), false)];
+        let mut tracks = vec![
+            track("Artist B", "Old", "1990", "B old"),
+            track("Artist A", "Old", "1990", "A old"),
+            track("Artist B", "New", "2020", "B new"),
+            track("Artist A", "New", "2020", "A new"),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort_criteria(left, right, &criteria));
+
+        let actual: Vec<(&str, &str)> = tracks
+            .iter()
+            .map(|item| (item.artist.as_str(), item.album.as_str()))
+            .collect();
+        assert_eq!(
+            actual,
+            vec![
+                ("Artist A", "New"),
+                ("Artist A", "Old"),
+                ("Artist B", "New"),
+                ("Artist B", "Old"),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod title_track_number_sort_tests {
+    use super::{compare_tracks_for_sort, compare_tracks_for_sort_criteria};
+    use crate::media::library::TrackInfo;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn track(title: &str, disc_number: Option<u32>, track_number: Option<u32>) -> TrackInfo {
+        let mut metadata = HashMap::new();
+        metadata.insert("album_artist".to_owned(), "Artist".to_owned());
+        metadata.insert("year_date".to_owned(), "2000".to_owned());
+        TrackInfo {
+            path: PathBuf::from(format!("/tmp/{title}.flac")),
+            title: title.to_owned(),
+            artist: "Artist".to_owned(),
+            album: "Parachutes".to_owned(),
+            track_number,
+            disc_number,
+            metadata,
+            duration: "1:00".to_owned(),
+        }
+    }
+
+    #[test]
+    fn title_column_sorts_numerically_by_track_number_not_alphabetically() {
+        let mut tracks = vec![
+            track("Track 10", Some(1), Some(10)),
+            track("Track 2", Some(1), Some(2)),
+            track("Track 1", Some(1), Some(1)),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort(left, right, "title", true));
+
+        let actual: Vec<&str> = tracks.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(actual, vec!["Track 1", "Track 2", "Track 10"]);
+    }
+
+    #[test]
+    fn title_criterion_orders_tracks_inside_artist_and_album_groups() {
+        let criteria = vec![
+            ("artist".to_owned(), true),
+            ("album".to_owned(), true),
+            ("title".to_owned(), true),
+        ];
+        let mut tracks = vec![
+            track("Track 10", Some(1), Some(10)),
+            track("Track 2", Some(1), Some(2)),
+            track("Disc Two Track 1", Some(2), Some(1)),
+            track("Track 1", Some(1), Some(1)),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort_criteria(left, right, &criteria));
+
+        let actual: Vec<&str> = tracks.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(
+            actual,
+            vec!["Track 1", "Track 2", "Track 10", "Disc Two Track 1"]
+        );
+    }
+
+    #[test]
+    fn descending_title_sort_reverses_numbers_but_keeps_missing_numbers_last() {
+        let criteria = vec![
+            ("artist".to_owned(), true),
+            ("album".to_owned(), true),
+            ("title".to_owned(), false),
+        ];
+        let mut tracks = vec![
+            track("Unnumbered", Some(1), None),
+            track("Track 2", Some(1), Some(2)),
+            track("Track 10", Some(1), Some(10)),
+        ];
+
+        tracks.sort_by(|left, right| compare_tracks_for_sort_criteria(left, right, &criteria));
+
+        let actual: Vec<&str> = tracks.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(actual, vec!["Track 10", "Track 2", "Unnumbered"]);
     }
 }

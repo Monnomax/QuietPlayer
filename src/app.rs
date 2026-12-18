@@ -10,7 +10,7 @@ use adw::glib;
 use adw::prelude::*;
 use adw::{gtk, Application, ApplicationWindow};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, SortState};
 use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
 use crate::media::library::{library_sources_modified, scan_library_sources, TrackInfo};
@@ -142,6 +142,18 @@ fn restore_track(
                 main_bar.update(&controller.snapshot());
             }
         }
+    }
+}
+
+// quiet-player-persist-sort-state
+fn persist_sort_state(app_state: &Rc<RefCell<AppState>>, sort_state: SortState) {
+    let result = {
+        let mut state = app_state.borrow_mut();
+        state.set_sort_criteria(sort_state);
+        state.save()
+    };
+    if let Err(error) = result {
+        eprintln!("Quiet Player: не вдалося негайно зберегти сортування: {error}");
     }
 }
 
@@ -354,8 +366,12 @@ fn show_window(
     let controller_for_track_list = Rc::clone(&controller);
     let queue_for_track_list = Rc::clone(&playback_queue);
     let main_bar_slot_for_track_list = Rc::clone(&main_bar_slot);
-    let initial_sort_state = app_state.borrow().sort_state();
+    let initial_sort_state = app_state.borrow().sort_criteria();
     let initial_auto_column_width = app_state.borrow().auto_column_width;
+    let app_state_for_sort = Rc::clone(&app_state);
+    let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
+        persist_sort_state(&app_state_for_sort, sort_state);
+    });
     let track_list = TrackList::new(
         move |path| {
             let snapshot = controller_for_track_list.snapshot();
@@ -372,6 +388,7 @@ fn show_window(
         },
         initial_sort_state,
         initial_auto_column_width,
+        on_sort_state_changed,
     );
     track_list.set_current_track(controller.current_path().as_deref());
     root.append(track_list.widget());
@@ -459,6 +476,7 @@ fn show_window(
     // Apply scan results on GTK's main thread and notice source-list changes.
     let weak_window_for_scan = window.downgrade();
     let track_list_for_scan = track_list.clone();
+    let app_state_for_scan = Rc::clone(&app_state);
     let pending_tracks_for_scan = Arc::clone(&pending_tracks);
     let playback_queue_for_scan = Rc::clone(&playback_queue);
     let playback_queue_ready_for_scan = Rc::clone(&playback_queue_ready);
@@ -478,6 +496,9 @@ fn show_window(
             .take();
         if let Some(tracks) = completed_tracks {
             track_list_for_scan.set_tracks(&tracks);
+            // set_tracks() retains TrackList.sort_state and sorts the newly scanned
+            // library with it; persist it as part of this refresh boundary too.
+            persist_sort_state(&app_state_for_scan, track_list_for_scan.sort_state());
             scan_in_progress = false;
 
             if rescan_requested {

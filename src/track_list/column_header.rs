@@ -6,6 +6,7 @@ use adw::gtk;
 use adw::prelude::*;
 
 use super::columns::{self, COLUMNS, GROUPS};
+use crate::app_state::SortState;
 
 #[derive(Clone)]
 pub struct ColumnHeader {
@@ -19,7 +20,7 @@ pub struct ColumnHeader {
 impl ColumnHeader {
     pub fn new(
         visible_columns: Rc<RefCell<Vec<String>>>,
-        sort_state: Rc<RefCell<Option<(String, bool)>>>,
+        sort_state: Rc<RefCell<SortState>>,
         column_widths: Rc<RefCell<HashMap<String, i32>>>,
         auto_width_enabled: Rc<Cell<bool>>,
         on_columns_changed: Rc<dyn Fn()>,
@@ -114,6 +115,20 @@ impl ColumnHeader {
                     if let Err(error) = columns::save_visible_columns(&visible) {
                         eprintln!("Quiet Player: не вдалося зберегти видимі колонки: {error}");
                     }
+                    drop(visible);
+
+                    // A column that is hidden is removed from the active sort chain.
+                    let visible_now = visible_columns_for_toggle.borrow().clone();
+                    let sort_changed = {
+                        let mut criteria = sort_state_for_toggle.borrow_mut();
+                        let previous_len = criteria.len();
+                        criteria.retain(|(sort_id, _)| {
+                            visible_now.iter().any(|visible_id| visible_id == sort_id)
+                        });
+                        previous_len != criteria.len()
+                    };
+
+                    let visible = visible_columns_for_toggle.borrow();
                     rebuild_header(
                         &grid_for_toggle,
                         &visible,
@@ -127,6 +142,9 @@ impl ColumnHeader {
                         &handles_for_toggle,
                     );
                     drop(visible);
+                    if sort_changed {
+                        on_sort_changed_for_toggle();
+                    }
                     on_columns_changed();
                 });
 
@@ -224,7 +242,7 @@ fn rebuild_header(
     root: &gtk::Grid,
     visible: &[String],
     visible_columns: &Rc<RefCell<Vec<String>>>,
-    sort_state: &Rc<RefCell<Option<(String, bool)>>>,
+    sort_state: &Rc<RefCell<SortState>>,
     column_widths: &Rc<RefCell<HashMap<String, i32>>>,
     on_columns_changed: &Rc<dyn Fn()>,
     on_column_width_changed: &Rc<dyn Fn(&str, i32)>,
@@ -267,18 +285,30 @@ fn rebuild_header(
         label.set_size_request(-1, 40);
         content.append(&label);
 
-        if let Some((active_column, ascending)) = current_sort.as_ref() {
-            if active_column.as_str() == column.id {
-                let icon = gtk::Image::from_icon_name(if *ascending {
-                    "arrow-up-tiny-symbolic"
-                } else {
-                    "arrow-down-tiny-symbolic"
-                });
-                icon.set_pixel_size(16);
-                icon.set_valign(gtk::Align::Center);
-                icon.add_css_class("quiet-player-column-sort-icon");
-                content.append(&icon);
-            }
+        if let Some(priority) = current_sort
+            .iter()
+            .position(|(active_column, _)| active_column.as_str() == column.id)
+        {
+            let ascending = current_sort[priority].1;
+            let priority_label = gtk::Label::new(Some(&(priority + 1).to_string()));
+            priority_label.set_valign(gtk::Align::Center);
+            priority_label.set_size_request(16, -1);
+            priority_label.add_css_class("caption");
+            priority_label.add_css_class("dim-label");
+            priority_label.add_css_class("quiet-player-column-sort-priority");
+            priority_label
+                .set_tooltip_text(Some(&format!("Пріоритет сортування: {}", priority + 1)));
+            content.append(&priority_label);
+
+            let icon = gtk::Image::from_icon_name(if ascending {
+                "arrow-up-tiny-symbolic"
+            } else {
+                "arrow-down-tiny-symbolic"
+            });
+            icon.set_pixel_size(16);
+            icon.set_valign(gtk::Align::Center);
+            icon.add_css_class("quiet-player-column-sort-icon");
+            content.append(&icon);
         }
 
         let column_id = column.id.to_owned();
@@ -312,16 +342,14 @@ fn rebuild_header(
             }
         });
 
-        click.connect_released(move |_gesture, _press_count, _x, _y| {
-            let mut state = sort_state_for_sort.borrow_mut();
-            let ascending = match state.as_ref() {
-                Some((active, previous_ascending)) if active == &column_id_for_sort => {
-                    !*previous_ascending
-                }
-                _ => true,
-            };
-            *state = Some((column_id_for_sort.clone(), ascending));
-            drop(state);
+        click.connect_released(move |gesture, _press_count, _x, _y| {
+            let modifiers = gesture.current_event_state();
+            let promote = modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            let remove = modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            {
+                let mut state = sort_state_for_sort.borrow_mut();
+                update_sort_criteria(&mut state, &column_id_for_sort, promote, remove);
+            }
 
             let visible_columns = visible_columns_for_sort.borrow().clone();
             rebuild_header(
@@ -504,14 +532,14 @@ fn rebuild_header(
         // The 9 px overlay grip remains the only accepted drag start area.
         cell.add_controller(drag);
 
-        let tooltip = match current_sort.as_ref() {
-            Some((active, true)) if active.as_str() == column.id => {
-                "Перетягніть, щоб змінити порядок; натисніть, щоб сортувати за спаданням"
-            }
-            Some((active, false)) if active.as_str() == column.id => {
-                "Перетягніть, щоб змінити порядок; натисніть, щоб сортувати за зростанням"
-            }
-            _ => "Перетягніть, щоб змінити порядок; натисніть, щоб сортувати за зростанням",
+        let active_sort_direction = current_sort
+            .iter()
+            .find(|(active, _)| active.as_str() == column.id)
+            .map(|(_, ascending)| *ascending);
+        let tooltip = match active_sort_direction {
+            Some(true) => "Активне сортування за зростанням. Клік — змінити напрямок; Shift+клік — перший пріоритет; Ctrl+клік — видалити. Перетягніть, щоб змінити порядок колонок",
+            Some(false) => "Активне сортування за спаданням. Клік — змінити напрямок; Shift+клік — перший пріоритет; Ctrl+клік — видалити. Перетягніть, щоб змінити порядок колонок",
+            None => "Клік — додати критерій сортування. Shift+клік — перший пріоритет; Ctrl+клік — прибрати критерій. Перетягніть, щоб змінити порядок колонок",
         };
         crate::tooltips::set_tooltip_text(&content, Some(tooltip));
 
@@ -524,7 +552,7 @@ fn apply_visible_column_reorder(
     source_column_id: &str,
     insertion_index: usize,
     root: &gtk::Grid,
-    sort_state: &Rc<RefCell<Option<(String, bool)>>>,
+    sort_state: &Rc<RefCell<SortState>>,
     column_widths: &Rc<RefCell<HashMap<String, i32>>>,
     on_columns_changed: &Rc<dyn Fn()>,
     on_column_width_changed: &Rc<dyn Fn(&str, i32)>,
@@ -556,4 +584,71 @@ fn apply_visible_column_reorder(
         resize_handles,
     );
     on_columns_changed();
+}
+
+fn update_sort_criteria(criteria: &mut SortState, column_id: &str, promote: bool, remove: bool) {
+    if remove {
+        criteria.retain(|(existing, _)| existing != column_id);
+        return;
+    }
+
+    if promote {
+        if let Some(index) = criteria
+            .iter()
+            .position(|(existing, _)| existing == column_id)
+        {
+            let criterion = criteria.remove(index);
+            criteria.insert(0, criterion);
+        } else {
+            criteria.insert(0, (column_id.to_owned(), true));
+        }
+        return;
+    }
+
+    if let Some((_, ascending)) = criteria
+        .iter_mut()
+        .find(|(existing, _)| existing.as_str() == column_id)
+    {
+        *ascending = !*ascending;
+    } else {
+        criteria.push((column_id.to_owned(), true));
+    }
+}
+
+#[cfg(test)]
+mod sort_header_state_tests {
+    use super::update_sort_criteria;
+
+    #[test]
+    fn normal_click_appends_and_repeated_click_toggles_direction() {
+        let mut state = vec![("artist".to_owned(), true)];
+        update_sort_criteria(&mut state, "album", false, false);
+        assert_eq!(
+            state,
+            vec![("artist".to_owned(), true), ("album".to_owned(), true)]
+        );
+
+        update_sort_criteria(&mut state, "artist", false, false);
+        assert_eq!(
+            state,
+            vec![("artist".to_owned(), false), ("album".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn shift_click_promotes_a_criterion_without_changing_its_direction() {
+        let mut state = vec![("artist".to_owned(), true), ("album".to_owned(), false)];
+        update_sort_criteria(&mut state, "album", true, false);
+        assert_eq!(
+            state,
+            vec![("album".to_owned(), false), ("artist".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn control_click_removes_a_criterion() {
+        let mut state = vec![("artist".to_owned(), true), ("album".to_owned(), false)];
+        update_sort_criteria(&mut state, "artist", false, true);
+        assert_eq!(state, vec![("album".to_owned(), false)]);
+    }
 }

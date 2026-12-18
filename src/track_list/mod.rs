@@ -10,6 +10,7 @@ use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
 
+use crate::app_state::SortState;
 use crate::media::library::TrackInfo;
 use column_header::ColumnHeader;
 use columns::{column_value, load_visible_columns, visible_specs};
@@ -26,7 +27,7 @@ pub struct TrackList {
     header: ColumnHeader,
     header_scroll: gtk::ScrolledWindow,
     auto_column_width_enabled: Rc<Cell<bool>>,
-    sort_state: Rc<RefCell<Option<(String, bool)>>>,
+    sort_state: Rc<RefCell<SortState>>,
     order_revision: Rc<Cell<u64>>,
     on_track_activated: Rc<dyn Fn(PathBuf)>,
 }
@@ -34,8 +35,9 @@ pub struct TrackList {
 impl TrackList {
     pub fn new<F>(
         on_track_activated: F,
-        initial_sort_state: Option<(String, bool)>,
+        initial_sort_state: SortState,
         initial_auto_column_width: bool,
+        on_sort_state_changed: Rc<dyn Fn(SortState)>,
     ) -> Self
     where
         F: Fn(PathBuf) + 'static,
@@ -57,7 +59,8 @@ impl TrackList {
         let visible_columns = Rc::new(RefCell::new(load_visible_columns()));
         let column_widths = Rc::new(RefCell::new(columns::load_column_widths()));
         let auto_column_width_enabled = Rc::new(Cell::new(initial_auto_column_width));
-        let initial_sort_state = initial_sort_state.filter(|(id, _)| {
+        let mut initial_sort_state = initial_sort_state;
+        initial_sort_state.retain(|(id, _)| {
             columns::COLUMNS
                 .iter()
                 .any(|column| column.id == id.as_str())
@@ -143,14 +146,16 @@ impl TrackList {
         let activate_for_sort = Rc::clone(&on_track_activated);
         let current_track_for_sort = Rc::clone(&current_track_path);
         let order_revision_for_sort = Rc::clone(&order_revision);
+        let on_sort_state_changed_for_sort = Rc::clone(&on_sort_state_changed);
         let on_sort_changed: Rc<dyn Fn()> = Rc::new(move || {
-            let Some((sort_column, ascending)) = sort_state_for_sort.borrow().clone() else {
-                return;
-            };
+            let current_sort = sort_state_for_sort.borrow().clone();
+
+            // Save all levels immediately after the user's header action.
+            on_sort_state_changed_for_sort(current_sort.clone());
 
             let mut current_tracks = tracks_for_sort.borrow_mut();
             current_tracks.sort_by(|left, right| {
-                columns::compare_tracks_for_sort(left, right, &sort_column, ascending)
+                columns::compare_tracks_for_sort_criteria(left, right, &current_sort)
             });
             let tracks_snapshot = current_tracks.clone();
             drop(current_tracks);
@@ -309,7 +314,7 @@ impl TrackList {
         }
     }
 
-    pub fn sort_state(&self) -> Option<(String, bool)> {
+    pub fn sort_state(&self) -> SortState {
         self.sort_state.borrow().clone()
     }
 
@@ -361,9 +366,10 @@ impl TrackList {
 
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
         let mut sorted_tracks = tracks.to_vec();
-        if let Some((sort_column, ascending)) = self.sort_state.borrow().clone() {
+        let sort_criteria = self.sort_state.borrow().clone();
+        if !sort_criteria.is_empty() {
             sorted_tracks.sort_by(|left, right| {
-                columns::compare_tracks_for_sort(left, right, &sort_column, ascending)
+                columns::compare_tracks_for_sort_criteria(left, right, &sort_criteria)
             });
         }
 

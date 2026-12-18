@@ -186,7 +186,7 @@ fn read_track_info(path: PathBuf) -> TrackInfo {
             &mut metadata,
             &tagged_file,
             "year_date",
-            &[ItemKey::RecordingDate, ItemKey::ReleaseDate, ItemKey::Year],
+            &[ItemKey::ReleaseDate, ItemKey::Year, ItemKey::RecordingDate],
         );
         insert_tag_value(
             &mut metadata,
