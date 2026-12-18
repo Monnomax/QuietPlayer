@@ -106,11 +106,6 @@ impl AppState {
         }
     }
 
-    /// Compatibility accessor for the primary sort key.
-    pub fn sort_state(&self) -> Option<(String, bool)> {
-        self.sort_criteria.first().cloned()
-    }
-
     pub fn sort_criteria(&self) -> SortState {
         self.sort_criteria.clone()
     }
@@ -132,11 +127,6 @@ impl AppState {
             .first()
             .map(|(_, ascending)| *ascending)
             .unwrap_or(true);
-    }
-
-    // Compatibility setter for callers that still provide a single key.
-    pub fn set_sort_state(&mut self, sort_state: Option<(String, bool)>) {
-        self.set_sort_criteria(sort_state.into_iter().collect());
     }
 
     pub fn capture(
@@ -277,30 +267,6 @@ fn state_file() -> PathBuf {
 }
 
 #[cfg(test)]
-mod sort_state_tests {
-    use super::AppState;
-
-    #[test]
-    fn sort_state_keeps_column_and_direction() {
-        let mut state = AppState::default();
-        state.set_sort_state(Some(("album".to_owned(), false)));
-        assert_eq!(state.sort_state(), Some(("album".to_owned(), false)));
-
-        state.set_sort_state(Some(("title".to_owned(), true)));
-        assert_eq!(state.sort_state(), Some(("title".to_owned(), true)));
-    }
-
-    #[test]
-    fn clearing_sort_state_restores_the_default_direction() {
-        let mut state = AppState::default();
-        state.set_sort_state(Some(("album".to_owned(), false)));
-        state.set_sort_state(None);
-        assert_eq!(state.sort_state(), None);
-        assert!(state.sort_ascending);
-    }
-}
-
-#[cfg(test)]
 mod multi_sort_state_tests {
     use super::{parse_sort_criteria, serialize_sort_criteria, AppState};
 
@@ -337,7 +303,7 @@ mod multi_sort_state_tests {
             ("artist".to_owned(), true),
             ("album".to_owned(), false),
         ]);
-        assert_eq!(state.sort_state(), Some(("artist".to_owned(), true)));
+        assert_eq!(state.sort_criteria()[0], ("artist".to_owned(), true));
         assert_eq!(state.sort_criteria().len(), 2);
         assert_eq!(state.sort_column.as_deref(), Some("artist"));
         assert!(state.sort_ascending);
