@@ -11,7 +11,7 @@
 /* ------------------------------ MainBar ------------------------------ */
 
 .quiet-player-main-bar {
-    min-height: 71px;
+    min-height: 70px;
 }
 
 window.dark .quiet-player-main-bar {
