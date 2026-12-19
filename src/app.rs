@@ -13,15 +13,18 @@ use adw::{gtk, Application, ApplicationWindow};
 use crate::app_state::{AppState, SortState};
 use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
-use crate::media::library::{library_sources_modified, scan_library_sources, TrackInfo};
+use crate::media::library::{
+    library_sources_modified, scan_library_sources_with_progress, ScanProgress, TrackInfo,
+};
 use crate::media::metadata::read_track_metadata;
 use crate::mpris::MprisServer;
 use crate::playback::{PlaybackController, PlaybackQueue};
 use crate::settings::SettingsWindow;
+use crate::side_bar::SideBar;
 use crate::tool_bar::ToolBar;
 use crate::track_list::TrackList;
 
-const WINDOW_WIDTH: i32 = 1100;
+const WINDOW_WIDTH: i32 = 1200;
 const WINDOW_HEIGHT: i32 = 600;
 
 pub fn run() -> glib::ExitCode {
@@ -177,9 +180,24 @@ fn persist_app_state(
     }
 }
 
-fn start_library_scan(result: Arc<Mutex<Option<Vec<TrackInfo>>>>) {
+fn start_library_scan(
+    result: Arc<Mutex<Option<Vec<TrackInfo>>>>,
+    progress: Arc<Mutex<ScanProgress>>,
+) {
+    {
+        let mut snapshot = progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *snapshot = ScanProgress::default();
+    }
+
     std::thread::spawn(move || {
-        let tracks = scan_library_sources();
+        let tracks = scan_library_sources_with_progress(|snapshot| {
+            let mut progress = progress
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *progress = snapshot;
+        });
         let mut slot = result
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -395,12 +413,31 @@ fn show_window(
         track_list_for_search.set_search_query(&query);
     });
 
+    let side_bar = SideBar::new({
+        let track_list = track_list.clone();
+        move |artist, album| {
+            track_list.set_library_filter(artist, album);
+        }
+    });
+
     track_list.set_current_track(controller.current_path().as_deref());
-    root.append(track_list.widget());
+
+    let library_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    library_content.set_hexpand(true);
+    library_content.set_vexpand(true);
+    side_bar.widget().set_size_request(330, -1);
+    side_bar.widget().set_hexpand(false);
+    side_bar.widget().set_vexpand(true);
+    library_content.append(side_bar.widget());
+    track_list.widget().set_hexpand(true);
+    track_list.widget().set_vexpand(true);
+    library_content.append(track_list.widget());
+    root.append(&library_content);
     track_list.set_scanning();
     let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
+    let scan_progress = Arc::new(Mutex::new(ScanProgress::default()));
     // None means the initial scan or a requested rescan has not finished yet.
-    start_library_scan(Arc::clone(&pending_tracks));
+    start_library_scan(Arc::clone(&pending_tracks), Arc::clone(&scan_progress));
 
     let track_list_for_settings = track_list.clone();
     let app_state_for_settings = Rc::clone(&app_state);
@@ -489,8 +526,10 @@ fn show_window(
     // Apply scan results on GTK's main thread and notice source-list changes.
     let weak_window_for_scan = window.downgrade();
     let track_list_for_scan = track_list.clone();
+    let side_bar_for_scan = side_bar.clone();
     let app_state_for_scan = Rc::clone(&app_state);
     let pending_tracks_for_scan = Arc::clone(&pending_tracks);
+    let scan_progress_for_scan = Arc::clone(&scan_progress);
     let playback_queue_for_scan = Rc::clone(&playback_queue);
     let playback_queue_ready_for_scan = Rc::clone(&playback_queue_ready);
     let queue_order_revision_for_scan = Rc::clone(&queue_order_revision);
@@ -503,11 +542,18 @@ fn show_window(
             return glib::ControlFlow::Break;
         }
 
+        let progress_snapshot = scan_progress_for_scan
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        track_list_for_scan.set_scan_progress(&progress_snapshot.status_text());
+
         let completed_tracks = pending_tracks_for_scan
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(tracks) = completed_tracks {
+            side_bar_for_scan.set_tracks(&tracks);
             track_list_for_scan.set_tracks(&tracks);
             // set_tracks() retains TrackList.sort_state and sorts the newly scanned
             // library with it; persist it as part of this refresh boundary too.
@@ -519,7 +565,10 @@ fn show_window(
                 playback_queue_ready_for_scan.set(false);
                 track_list_for_scan.set_scanning();
                 scan_in_progress = true;
-                start_library_scan(Arc::clone(&pending_tracks_for_scan));
+                start_library_scan(
+                    Arc::clone(&pending_tracks_for_scan),
+                    Arc::clone(&scan_progress_for_scan),
+                );
             } else {
                 let current_path = controller_for_scan.current_path();
                 let snapshot = controller_for_scan.snapshot();
@@ -543,7 +592,10 @@ fn show_window(
             } else {
                 track_list_for_scan.set_scanning();
                 scan_in_progress = true;
-                start_library_scan(Arc::clone(&pending_tracks_for_scan));
+                start_library_scan(
+                    Arc::clone(&pending_tracks_for_scan),
+                    Arc::clone(&scan_progress_for_scan),
+                );
             }
         }
 

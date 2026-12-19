@@ -22,6 +22,7 @@ pub struct TrackList {
     empty_hint: gtk::Label,
     tracks: Rc<RefCell<Vec<TrackInfo>>>,
     search_query: Rc<RefCell<String>>,
+    library_filter: Rc<RefCell<(Option<String>, Option<String>)>>,
     scanning: Rc<Cell<bool>>,
     current_track_path: Rc<RefCell<Option<PathBuf>>>,
     visible_columns: Rc<RefCell<Vec<String>>>,
@@ -60,6 +61,7 @@ impl TrackList {
         let on_track_activated: Rc<dyn Fn(PathBuf)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
         let search_query = Rc::new(RefCell::new(String::new()));
+        let library_filter = Rc::new(RefCell::new((None, None)));
         let scanning = Rc::new(Cell::new(false));
         let current_track_path = Rc::new(RefCell::new(None::<PathBuf>));
         let visible_columns = Rc::new(RefCell::new(load_visible_columns()));
@@ -86,6 +88,7 @@ impl TrackList {
         let list_box_for_refresh = list_box.downgrade();
         let tracks_for_refresh = Rc::clone(&tracks);
         let search_query_for_refresh = Rc::clone(&search_query);
+        let library_filter_for_refresh = Rc::clone(&library_filter);
         let columns_for_refresh = Rc::clone(&visible_columns);
         let widths_for_refresh = Rc::clone(&column_widths);
         let activate_for_refresh = Rc::clone(&on_track_activated);
@@ -121,6 +124,7 @@ impl TrackList {
             let current_widths = widths_for_refresh.borrow().clone();
             let current_track_path = current_track_for_refresh.borrow().clone();
             let current_query = search_query_for_refresh.borrow().clone();
+            let current_filter = library_filter_for_refresh.borrow().clone();
             render_track_rows(
                 &list_box,
                 &current_tracks,
@@ -129,6 +133,7 @@ impl TrackList {
                 &activate_for_refresh,
                 current_track_path.as_deref(),
                 &current_query,
+                &current_filter,
             );
         });
 
@@ -149,6 +154,7 @@ impl TrackList {
 
         let tracks_for_sort = Rc::clone(&tracks);
         let search_query_for_sort = Rc::clone(&search_query);
+        let library_filter_for_sort = Rc::clone(&library_filter);
         let sort_state_for_sort = Rc::clone(&sort_state);
         let columns_for_sort = Rc::clone(&visible_columns);
         let widths_for_sort = Rc::clone(&column_widths);
@@ -176,6 +182,7 @@ impl TrackList {
                 let current_widths = widths_for_sort.borrow().clone();
                 let current_track_path = current_track_for_sort.borrow().clone();
                 let current_query = search_query_for_sort.borrow().clone();
+                let current_filter = library_filter_for_sort.borrow().clone();
                 render_track_rows(
                     &list_box,
                     &tracks_snapshot,
@@ -184,6 +191,7 @@ impl TrackList {
                     &activate_for_sort,
                     current_track_path.as_deref(),
                     &current_query,
+                    &current_filter,
                 );
             }
         });
@@ -273,6 +281,7 @@ impl TrackList {
             empty_hint,
             tracks,
             search_query,
+            library_filter,
             scanning,
             current_track_path,
             visible_columns,
@@ -358,6 +367,13 @@ impl TrackList {
         self.empty_hint.set_visible(true);
     }
 
+    pub fn set_scan_progress(&self, message: &str) {
+        if self.scanning.get() {
+            self.empty_hint.set_text(message);
+            self.empty_hint.set_visible(true);
+        }
+    }
+
     pub fn set_search_query(&self, query: &str) {
         let query = query.trim().to_owned();
         if *self.search_query.borrow() == query {
@@ -374,6 +390,7 @@ impl TrackList {
         let visible_columns = self.visible_columns.borrow().clone();
         let column_widths = self.column_widths.borrow().clone();
         let current_track_path = self.current_track_path.borrow().clone();
+        let current_filter = self.library_filter.borrow().clone();
         let visible_count = render_track_rows(
             &self.list_box,
             tracks.as_slice(),
@@ -382,6 +399,39 @@ impl TrackList {
             &self.on_track_activated,
             current_track_path.as_deref(),
             &query,
+            &current_filter,
+        );
+        self.update_empty_hint(tracks.len(), visible_count);
+    }
+
+    pub fn set_library_filter(&self, artist: Option<String>, album: Option<String>) {
+        let filter = (
+            artist.map(|value| value.trim().to_owned()),
+            album.map(|value| value.trim().to_owned()),
+        );
+        if *self.library_filter.borrow() == filter {
+            return;
+        }
+        *self.library_filter.borrow_mut() = filter.clone();
+
+        if self.scanning.get() {
+            return;
+        }
+
+        let tracks = self.tracks.borrow();
+        let visible_columns = self.visible_columns.borrow().clone();
+        let column_widths = self.column_widths.borrow().clone();
+        let current_track_path = self.current_track_path.borrow().clone();
+        let query = self.search_query.borrow().clone();
+        let visible_count = render_track_rows(
+            &self.list_box,
+            tracks.as_slice(),
+            &visible_columns,
+            &column_widths,
+            &self.on_track_activated,
+            current_track_path.as_deref(),
+            &query,
+            &filter,
         );
         self.update_empty_hint(tracks.len(), visible_count);
     }
@@ -396,7 +446,12 @@ impl TrackList {
                 .set_text("У доданих теках не знайдено аудіофайлів");
             self.empty_hint.set_visible(true);
         } else if visible_count == 0 {
-            self.empty_hint.set_text("За запитом нічого не знайдено");
+            if self.library_filter.borrow().0.is_some() {
+                self.empty_hint
+                    .set_text("У вибраному розділі нічого не знайдено");
+            } else {
+                self.empty_hint.set_text("За запитом нічого не знайдено");
+            }
             self.empty_hint.set_visible(true);
         } else {
             self.empty_hint.set_visible(false);
@@ -414,10 +469,13 @@ impl TrackList {
 
         let query = self.search_query.borrow().clone();
         let terms = search_terms(&query);
+        let library_filter = self.library_filter.borrow().clone();
         let tracks = self.tracks.borrow();
         let mut visible_index = 0_i32;
         for track in tracks.iter() {
-            if !track_matches_terms(track, &terms) {
+            if !track_matches_library_filter(track, &library_filter)
+                || !track_matches_terms(track, &terms)
+            {
                 continue;
             }
             let Some(row) = self.list_box.row_at_index(visible_index) else {
@@ -449,6 +507,7 @@ impl TrackList {
         let column_widths = self.column_widths.borrow().clone();
         let current_track_path = self.current_track_path.borrow().clone();
         let search_query = self.search_query.borrow().clone();
+        let library_filter = self.library_filter.borrow().clone();
         let visible_count = render_track_rows(
             &self.list_box,
             &sorted_tracks,
@@ -457,6 +516,7 @@ impl TrackList {
             &self.on_track_activated,
             current_track_path.as_deref(),
             &search_query,
+            &library_filter,
         );
         self.update_empty_hint(sorted_tracks.len(), visible_count);
     }
@@ -562,6 +622,27 @@ fn track_matches_search(track: &TrackInfo, query: &str) -> bool {
     track_matches_terms(track, &search_terms(query))
 }
 
+fn track_matches_library_filter(
+    track: &TrackInfo,
+    filter: &(Option<String>, Option<String>),
+) -> bool {
+    let track_artist = track
+        .metadata
+        .get("album_artist")
+        .map(String::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(track.artist.as_str());
+    let artist_matches = match filter.0.as_deref() {
+        Some(artist) => track_artist.trim().eq_ignore_ascii_case(artist.trim()),
+        None => true,
+    };
+    let album_matches = match filter.1.as_deref() {
+        Some(album) => track.album.trim().eq_ignore_ascii_case(album.trim()),
+        None => true,
+    };
+    artist_matches && album_matches
+}
+
 fn track_matches_terms(track: &TrackInfo, terms: &[String]) -> bool {
     if terms.is_empty() {
         return true;
@@ -605,6 +686,7 @@ fn render_track_rows(
     on_track_activated: &Rc<dyn Fn(PathBuf)>,
     current_track_path: Option<&Path>,
     search_query: &str,
+    library_filter: &(Option<String>, Option<String>),
 ) -> usize {
     while let Some(child) = list_box.first_child() {
         list_box.remove(&child);
@@ -614,6 +696,7 @@ fn render_track_rows(
     let mut visible_count = 0_usize;
     for track in tracks
         .iter()
+        .filter(|track| track_matches_library_filter(track, library_filter))
         .filter(|track| track_matches_terms(track, &terms))
     {
         let index = visible_count;
@@ -704,7 +787,7 @@ fn render_track_rows(
 
 #[cfg(test)]
 mod search_tests {
-    use super::track_matches_search;
+    use super::{track_matches_library_filter, track_matches_search};
     use crate::media::library::TrackInfo;
     use std::collections::HashMap;
     use std::path::PathBuf;
@@ -724,6 +807,46 @@ mod search_tests {
             metadata,
             duration: "4:29".to_owned(),
         }
+    }
+
+    #[test]
+    fn sidebar_artist_and_album_filters_match_independently() {
+        let track = sample_track();
+        assert!(track_matches_library_filter(
+            &track,
+            &(Some("Coldplay".to_owned()), None),
+        ));
+        assert!(track_matches_library_filter(
+            &track,
+            &(Some("coldplay".to_owned()), Some("Parachutes".to_owned())),
+        ));
+        assert!(!track_matches_library_filter(
+            &track,
+            &(
+                Some("Coldplay".to_owned()),
+                Some("A Rush of Blood".to_owned())
+            ),
+        ));
+        assert!(!track_matches_library_filter(
+            &track,
+            &(Some("Radiohead".to_owned()), None),
+        ));
+    }
+
+    #[test]
+    fn sidebar_filter_prefers_album_artist_when_available() {
+        let mut track = sample_track();
+        track
+            .metadata
+            .insert("album_artist".to_owned(), "Coldplay Group".to_owned());
+        assert!(track_matches_library_filter(
+            &track,
+            &(Some("Coldplay Group".to_owned()), None),
+        ));
+        assert!(!track_matches_library_filter(
+            &track,
+            &(Some("Coldplay".to_owned()), None),
+        ));
     }
 
     #[test]

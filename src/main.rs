@@ -5,6 +5,7 @@ mod media;
 mod mpris;
 mod playback;
 mod settings;
+mod side_bar;
 mod style;
 mod tool_bar;
 mod tooltips;

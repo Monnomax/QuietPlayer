@@ -242,6 +242,125 @@ progressbar.quiet-player-progress > trough > progress {
     border-radius: 0;
 }
 
+/* ------------------------------- SideBar ------------------------------ */
+
+.quiet-player-side-bar {
+    padding: 0;
+    font-weight: 400;
+}
+
+window.dark .quiet-player-side-bar {
+    background-color: #1a1a1a;
+    border-right: 1px solid #282828;
+}
+
+window.light .quiet-player-side-bar {
+    background-color: #f5f5f6;
+    border-right: 1px solid #d8d8dc;
+}
+
+.quiet-player-sidebar-title {
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+}
+
+window.dark .quiet-player-sidebar-title {
+    color: #a0a0a0;
+}
+
+window.light .quiet-player-sidebar-title {
+    color: #606068;
+}
+
+button.quiet-player-sidebar-item {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 6px;
+    text-align: left;
+    font-weight: 400;
+}
+
+button.quiet-player-sidebar-item label {
+    text-align: left;
+    font-weight: 400;
+}
+
+window.dark button.quiet-player-sidebar-item {
+    color: #b7b7bd;
+}
+
+window.light button.quiet-player-sidebar-item {
+    color: #303038;
+}
+
+window.dark button.quiet-player-sidebar-item:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+window.light button.quiet-player-sidebar-item:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+window.dark button.quiet-player-sidebar-item-selected {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+
+window.light button.quiet-player-sidebar-item-selected {
+    background-color: rgba(80, 60, 130, 0.12);
+    color: #252529;
+}
+
+button.quiet-player-sidebar-disclosure {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 6px;
+    font-weight: 400;
+}
+
+button.quiet-player-sidebar-disclosure image {
+    min-width: 16px;
+    min-height: 16px;
+}
+
+.quiet-player-sidebar-artist-row {
+    min-height: 34px;
+    border-radius: 6px;
+}
+
+.quiet-player-sidebar-artist-row button.quiet-player-sidebar-item,
+.quiet-player-sidebar-artist-row button.quiet-player-sidebar-disclosure,
+.quiet-player-sidebar-artist-row button.quiet-player-sidebar-item:hover,
+.quiet-player-sidebar-artist-row button.quiet-player-sidebar-disclosure:hover {
+    background-color: transparent;
+}
+
+window.dark .quiet-player-sidebar-artist-row:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+window.light .quiet-player-sidebar-artist-row:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+window.dark .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected {
+    background-color: rgba(80, 60, 130, 0.12);
+}
+
+window.dark .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected button {
+    color: #ffffff;
+}
+
+window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected button {
+    color: #252529;
+}
+
 /* ----------------------------- TrackList ---------------------------- */
 
 window.dark .quiet-player-column-header-row {

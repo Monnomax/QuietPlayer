@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::gio;
 use adw::gio::prelude::*;
@@ -22,19 +23,138 @@ pub struct TrackInfo {
     pub duration: String,
 }
 
-/// Recursively scans all configured library folders and reads basic audio tags.
-/// This function is intended to run on a worker thread, not on GTK's main thread.
+/// Current phase of the background library scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ScanPhase {
+    #[default]
+    Discovering,
+    Indexing,
+}
+
+/// A cheap snapshot that the GTK main thread can poll while scanning.
+#[derive(Clone, Debug, Default)]
+pub struct ScanProgress {
+    phase: ScanPhase,
+    discovered: usize,
+    processed: usize,
+    total: usize,
+    cached: usize,
+}
+
+impl ScanProgress {
+    pub fn status_text(&self) -> String {
+        match self.phase {
+            ScanPhase::Discovering => {
+                if self.discovered == 0 {
+                    "Пошук аудіофайлів…".to_owned()
+                } else {
+                    format!("Пошук аудіофайлів… знайдено: {}", self.discovered)
+                }
+            }
+            ScanPhase::Indexing => {
+                let percent = if self.total == 0 {
+                    100
+                } else {
+                    self.processed.saturating_mul(100) / self.total
+                };
+                format!(
+                    "Індексування фонотеки: {} / {} ({}%) · із кешу: {}",
+                    self.processed, self.total, percent, self.cached
+                )
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CachedTrack {
+    size: u64,
+    modified_ns: u128,
+    track: TrackInfo,
+}
+
+/// Compatibility entry point for callers that do not need progress updates.
+#[allow(dead_code)]
 pub fn scan_library_sources() -> Vec<TrackInfo> {
+    scan_library_sources_with_progress(|_| {})
+}
+
+/// Recursively scans configured folders, reuses unchanged cached metadata,
+/// and reports progress. This function must run on a worker thread.
+pub fn scan_library_sources_with_progress<F>(mut report: F) -> Vec<TrackInfo>
+where
+    F: FnMut(ScanProgress),
+{
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
 
     for source in load_sources() {
-        collect_audio_files(&source, &mut paths, &mut seen);
+        collect_audio_files(&source, &mut paths, &mut seen, &mut |discovered| {
+            if discovered % 32 == 0 {
+                report(ScanProgress {
+                    phase: ScanPhase::Discovering,
+                    discovered,
+                    ..ScanProgress::default()
+                });
+            }
+        });
     }
 
     paths.sort_by_key(|path| path.to_string_lossy().to_lowercase());
+    report(ScanProgress {
+        phase: ScanPhase::Indexing,
+        discovered: paths.len(),
+        total: paths.len(),
+        ..ScanProgress::default()
+    });
 
-    let mut tracks: Vec<TrackInfo> = paths.into_iter().map(read_track_info).collect();
+    let old_cache = load_library_cache();
+    let mut new_cache = HashMap::with_capacity(paths.len());
+    let total = paths.len();
+    let mut cached_count = 0_usize;
+    let mut tracks = Vec::with_capacity(total);
+
+    for (index, path) in paths.into_iter().enumerate() {
+        let fingerprint = file_fingerprint(&path);
+        let cached_track = fingerprint.and_then(|(size, modified_ns)| {
+            old_cache
+                .get(&path)
+                .filter(|entry| entry.size == size && entry.modified_ns == modified_ns)
+                .map(|entry| entry.track.clone())
+        });
+
+        let track = if let Some(track) = cached_track {
+            cached_count += 1;
+            track
+        } else {
+            read_track_info(path.clone())
+        };
+
+        if let Some((size, modified_ns)) = fingerprint {
+            new_cache.insert(
+                path,
+                CachedTrack {
+                    size,
+                    modified_ns,
+                    track: track.clone(),
+                },
+            );
+        }
+        tracks.push(track);
+
+        let processed = index + 1;
+        if processed % 16 == 0 || processed == total {
+            report(ScanProgress {
+                phase: ScanPhase::Indexing,
+                discovered: total,
+                processed,
+                total,
+                cached: cached_count,
+            });
+        }
+    }
+
+    save_library_cache(&new_cache);
     tracks.sort_by(|left, right| {
         left.title
             .to_lowercase()
@@ -50,6 +170,184 @@ pub fn library_sources_modified() -> Option<SystemTime> {
     fs::metadata(sources_file())
         .and_then(|metadata| metadata.modified())
         .ok()
+}
+
+// quiet-player-library-cache-v1
+fn library_cache_file() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(|| PathBuf::from(".cache"));
+    base.join("quiet-player").join("library-cache-v1.tsv")
+}
+
+fn file_fingerprint(path: &Path) -> Option<(u64, u128)> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?;
+    let modified_ns = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    Some((metadata.len(), modified_ns))
+}
+
+fn encode_hex(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(value.len() * 2);
+    for byte in value.as_bytes() {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
+}
+
+fn decode_hex(value: &str) -> Option<String> {
+    fn digit(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let bytes = value.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut decoded = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        decoded.push((digit(pair[0])? << 4) | digit(pair[1])?);
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn parse_optional_u32(value: &str) -> Option<Option<u32>> {
+    if value == "-" {
+        Some(None)
+    } else {
+        value.parse::<u32>().ok().map(Some)
+    }
+}
+
+fn parse_cache_entry(line: &str) -> Option<(PathBuf, CachedTrack)> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    if fields.len() < 10 {
+        return None;
+    }
+
+    let path = PathBuf::from(decode_hex(fields[0])?);
+    let size = fields[1].parse::<u64>().ok()?;
+    let modified_ns = fields[2].parse::<u128>().ok()?;
+    let track_number = parse_optional_u32(fields[3])?;
+    let disc_number = parse_optional_u32(fields[4])?;
+    let title = decode_hex(fields[5])?;
+    let artist = decode_hex(fields[6])?;
+    let album = decode_hex(fields[7])?;
+    let duration = decode_hex(fields[8])?;
+    let metadata_count = fields[9].parse::<usize>().ok()?;
+    if fields.len() != 10 + metadata_count * 2 {
+        return None;
+    }
+
+    let mut metadata = HashMap::with_capacity(metadata_count);
+    for pair in fields[10..].chunks_exact(2) {
+        metadata.insert(decode_hex(pair[0])?, decode_hex(pair[1])?);
+    }
+
+    let track = TrackInfo {
+        path: path.clone(),
+        title,
+        artist,
+        album,
+        track_number,
+        disc_number,
+        metadata,
+        duration,
+    };
+    Some((
+        path,
+        CachedTrack {
+            size,
+            modified_ns,
+            track,
+        },
+    ))
+}
+
+fn load_library_cache() -> HashMap<PathBuf, CachedTrack> {
+    let Ok(contents) = fs::read_to_string(library_cache_file()) else {
+        return HashMap::new();
+    };
+    contents
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(parse_cache_entry)
+        .collect()
+}
+
+fn serialize_cache_entry(entry: &CachedTrack) -> String {
+    let mut fields = vec![
+        encode_hex(&entry.track.path.to_string_lossy()),
+        entry.size.to_string(),
+        entry.modified_ns.to_string(),
+        entry
+            .track
+            .track_number
+            .map_or_else(|| "-".to_owned(), |value| value.to_string()),
+        entry
+            .track
+            .disc_number
+            .map_or_else(|| "-".to_owned(), |value| value.to_string()),
+        encode_hex(&entry.track.title),
+        encode_hex(&entry.track.artist),
+        encode_hex(&entry.track.album),
+        encode_hex(&entry.track.duration),
+        entry.track.metadata.len().to_string(),
+    ];
+
+    let mut metadata: Vec<_> = entry.track.metadata.iter().collect();
+    metadata.sort_unstable_by(|left, right| left.0.cmp(right.0));
+    for (key, value) in metadata {
+        fields.push(encode_hex(key));
+        fields.push(encode_hex(value));
+    }
+    fields.join("\t")
+}
+
+fn save_library_cache(cache: &HashMap<PathBuf, CachedTrack>) {
+    let path = library_cache_file();
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return;
+    }
+
+    let temporary = path.with_extension(format!("tsv.{}.tmp", std::process::id()));
+    let Ok(file) = fs::File::create(&temporary) else {
+        return;
+    };
+    let mut writer = BufWriter::new(file);
+    if writeln!(writer, "# Quiet Player library cache v1").is_err() {
+        let _ = fs::remove_file(&temporary);
+        return;
+    }
+
+    let mut entries: Vec<_> = cache.values().collect();
+    entries.sort_unstable_by(|left, right| left.track.path.cmp(&right.track.path));
+    for entry in entries {
+        if writeln!(writer, "{}", serialize_cache_entry(entry)).is_err() {
+            let _ = fs::remove_file(&temporary);
+            return;
+        }
+    }
+    if writer.flush().is_err() {
+        let _ = fs::remove_file(&temporary);
+        return;
+    }
+    drop(writer);
+
+    if fs::rename(&temporary, &path).is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
 }
 
 fn sources_file() -> PathBuf {
@@ -89,7 +387,14 @@ fn load_sources() -> Vec<PathBuf> {
     paths
 }
 
-fn collect_audio_files(root: &Path, output: &mut Vec<PathBuf>, seen: &mut HashSet<PathBuf>) {
+fn collect_audio_files<F>(
+    root: &Path,
+    output: &mut Vec<PathBuf>,
+    seen: &mut HashSet<PathBuf>,
+    on_discovered: &mut F,
+) where
+    F: FnMut(usize),
+{
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -102,11 +407,12 @@ fn collect_audio_files(root: &Path, output: &mut Vec<PathBuf>, seen: &mut HashSe
 
         // Do not follow symbolic links: this prevents loops and duplicate scans.
         if file_type.is_dir() {
-            collect_audio_files(&path, output, seen);
+            collect_audio_files(&path, output, seen, on_discovered);
         } else if file_type.is_file() && is_supported_audio_file(&path) {
             let unique_path = fs::canonicalize(&path).unwrap_or(path);
             if seen.insert(unique_path.clone()) {
                 output.push(unique_path);
+                on_discovered(output.len());
             }
         }
     }
