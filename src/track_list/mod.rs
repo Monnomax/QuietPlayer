@@ -18,7 +18,10 @@ use columns::{column_value, load_visible_columns, visible_specs};
 #[derive(Clone)]
 pub struct TrackList {
     root: gtk::Box,
-    list_box: gtk::ListBox,
+    list_view: gtk::ListView,
+    string_list: gtk::StringList,
+    visible_track_indices: Rc<RefCell<Vec<usize>>>,
+    realized_rows: Rc<RefCell<Vec<(PathBuf, glib::WeakRef<gtk::Widget>)>>>,
     empty_hint: gtk::Label,
     tracks: Rc<RefCell<Vec<TrackInfo>>>,
     search_query: Rc<RefCell<String>>,
@@ -49,14 +52,8 @@ impl TrackList {
         root.set_hexpand(true);
         root.set_vexpand(true);
 
-        let list_box = gtk::ListBox::new();
-        list_box.set_hexpand(true);
-        list_box.set_vexpand(true);
-        // quiet-player-multiple-selection
-        list_box.set_selection_mode(gtk::SelectionMode::Multiple);
-        list_box.set_focusable(true);
-        list_box.set_activate_on_single_click(false);
-        list_box.add_css_class("quiet-player-track-list");
+        let string_list = gtk::StringList::new(&[]);
+        let selection_model = gtk::MultiSelection::new(Some(string_list.clone()));
 
         let on_track_activated: Rc<dyn Fn(PathBuf)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
@@ -76,6 +73,143 @@ impl TrackList {
         let sort_state = Rc::new(RefCell::new(initial_sort_state));
         let order_revision = Rc::new(Cell::new(0_u64));
 
+        let visible_track_indices = Rc::new(RefCell::new(Vec::<usize>::new()));
+        let realized_rows = Rc::new(RefCell::new(
+            Vec::<(PathBuf, glib::WeakRef<gtk::Widget>)>::new(),
+        ));
+        let factory = gtk::SignalListItemFactory::new();
+
+        // Setup runs only for list items GTK needs to keep around. The same
+        // widgets are rebound as the user scrolls through the library.
+        factory.connect_setup(|_, object| {
+            let item = object
+                .downcast_ref::<gtk::ListItem>()
+                .expect("GtkSignalListItemFactory must provide GtkListItem");
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            row.set_hexpand(true);
+            row.set_vexpand(false);
+            row.set_size_request(-1, 30);
+            row.add_css_class("quiet-player-track-row");
+
+            let grid = gtk::Grid::new();
+            grid.set_hexpand(true);
+            grid.set_vexpand(false);
+            grid.set_column_spacing(18);
+            grid.set_margin_start(18);
+            grid.set_margin_end(18);
+            grid.set_size_request(-1, 30);
+            row.append(&grid);
+            item.set_child(Some(&row));
+        });
+
+        let tracks_for_factory = Rc::clone(&tracks);
+        let indices_for_factory = Rc::clone(&visible_track_indices);
+        let columns_for_factory = Rc::clone(&visible_columns);
+        let widths_for_factory = Rc::clone(&column_widths);
+        let current_track_for_factory = Rc::clone(&current_track_path);
+        let realized_rows_for_factory = Rc::clone(&realized_rows);
+        factory.connect_bind(move |_, object| {
+            let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let position = item.position() as usize;
+            let Some(track_index) = indices_for_factory.borrow().get(position).copied() else {
+                return;
+            };
+            let tracks = tracks_for_factory.borrow();
+            let Some(track) = tracks.get(track_index) else {
+                return;
+            };
+            let Some(row) = item
+                .child()
+                .and_then(|child| child.downcast::<gtk::Box>().ok())
+            else {
+                return;
+            };
+            let Some(grid) = row
+                .first_child()
+                .and_then(|child| child.downcast::<gtk::Grid>().ok())
+            else {
+                return;
+            };
+
+            while let Some(child) = grid.first_child() {
+                grid.remove(&child);
+            }
+
+            row.remove_css_class("quiet-player-track-row-odd");
+            row.remove_css_class("quiet-player-track-row-even");
+            row.remove_css_class("quiet-player-track-row-playing");
+            row.add_css_class(if position % 2 == 0 {
+                "quiet-player-track-row-odd"
+            } else {
+                "quiet-player-track-row-even"
+            });
+            if current_track_for_factory.borrow().as_deref() == Some(track.path.as_path()) {
+                row.add_css_class("quiet-player-track-row-playing");
+            }
+
+            let file_path = track.path.to_string_lossy();
+            crate::tooltips::set_tooltip_text(&row, Some(file_path.as_ref()));
+            let visible = columns_for_factory.borrow().clone();
+            let widths = widths_for_factory.borrow().clone();
+            for (column_index, column) in visible_specs(&visible).into_iter().enumerate() {
+                let value = column_value(track, column.id);
+                let label = gtk::Label::new(Some(&value));
+                label.set_halign(gtk::Align::Fill);
+                label.set_valign(gtk::Align::Center);
+                label.set_xalign(if column.right_align { 1.0 } else { 0.0 });
+                label.set_hexpand(false);
+                label.set_single_line_mode(true);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                let width = columns::column_width(column, &widths);
+                label.set_max_width_chars((width / 8).max(1));
+                label.set_overflow(gtk::Overflow::Hidden);
+                label.set_size_request(width, 30);
+                crate::tooltips::set_tooltip_text(&label, Some(&value));
+                grid.attach(&label, column_index as i32, 0, 1, 1);
+            }
+
+            // Keep weak references to currently realized row widgets so the
+            // playing highlight can be updated without relying on tooltips.
+            let row_widget: gtk::Widget = row.clone().upcast();
+            realized_rows_for_factory.borrow_mut().retain(|(_, weak)| {
+                weak.upgrade()
+                    .is_some_and(|existing| existing != row_widget)
+            });
+            realized_rows_for_factory
+                .borrow_mut()
+                .push((track.path.clone(), row_widget.downgrade()));
+        });
+
+        let list_view = gtk::ListView::new(Some(selection_model), Some(factory));
+        list_view.set_hexpand(true);
+        list_view.set_vexpand(true);
+        list_view.set_focusable(true);
+        list_view.set_single_click_activate(false);
+        list_view.add_css_class("quiet-player-track-list");
+
+        let tracks_for_activation = Rc::clone(&tracks);
+        let indices_for_activation = Rc::clone(&visible_track_indices);
+        let activate_for_view = Rc::clone(&on_track_activated);
+        list_view.connect_activate(move |_, position| {
+            let Some(track_index) = indices_for_activation
+                .borrow()
+                .get(position as usize)
+                .copied()
+            else {
+                return;
+            };
+            let Some(path) = tracks_for_activation
+                .borrow()
+                .get(track_index)
+                .map(|track| track.path.clone())
+            else {
+                return;
+            };
+            activate_for_view(path);
+        });
+
         // A shared horizontal adjustment keeps the header aligned with the rows
         // when users enable more columns than fit in the window.
         let horizontal_adjustment = gtk::Adjustment::new(0.0, 0.0, 0.0, 1.0, 24.0, 0.0);
@@ -85,21 +219,18 @@ impl TrackList {
         let header_scroll_slot: Rc<RefCell<Option<glib::WeakRef<gtk::ScrolledWindow>>>> =
             Rc::new(RefCell::new(None));
 
-        let list_box_for_refresh = list_box.downgrade();
+        let list_view_for_refresh = list_view.downgrade();
+        let string_list_for_refresh = string_list.clone();
+        let indices_for_refresh = Rc::clone(&visible_track_indices);
         let tracks_for_refresh = Rc::clone(&tracks);
         let search_query_for_refresh = Rc::clone(&search_query);
         let library_filter_for_refresh = Rc::clone(&library_filter);
         let columns_for_refresh = Rc::clone(&visible_columns);
         let widths_for_refresh = Rc::clone(&column_widths);
-        let activate_for_refresh = Rc::clone(&on_track_activated);
-        let current_track_for_refresh = Rc::clone(&current_track_path);
         let header_grid_for_refresh = Rc::clone(&header_grid_slot);
         let header_scroll_for_refresh = Rc::clone(&header_scroll_slot);
         let auto_width_for_refresh = Rc::clone(&auto_column_width_enabled);
         let on_columns_changed: Rc<dyn Fn()> = Rc::new(move || {
-            let Some(list_box) = list_box_for_refresh.upgrade() else {
-                return;
-            };
             let current_columns = columns_for_refresh.borrow().clone();
             if auto_width_for_refresh.get() {
                 let header_grid = header_grid_for_refresh
@@ -110,34 +241,32 @@ impl TrackList {
                     .borrow()
                     .as_ref()
                     .and_then(|weak| weak.upgrade());
-                if let (Some(header_grid), Some(header_scroll)) = (header_grid, header_scroll) {
+                let list_view = list_view_for_refresh.upgrade();
+                if let (Some(header_grid), Some(header_scroll), Some(list_view)) =
+                    (header_grid, header_scroll, list_view)
+                {
                     apply_equal_column_widths(
                         header_scroll.width(),
                         &current_columns,
                         &widths_for_refresh,
                         &header_grid,
-                        &list_box,
+                        &list_view,
                     );
                 }
             }
-            let current_tracks = tracks_for_refresh.borrow().clone();
-            let current_widths = widths_for_refresh.borrow().clone();
-            let current_track_path = current_track_for_refresh.borrow().clone();
+            let current_tracks = tracks_for_refresh.borrow();
             let current_query = search_query_for_refresh.borrow().clone();
             let current_filter = library_filter_for_refresh.borrow().clone();
             render_track_rows(
-                &list_box,
+                &string_list_for_refresh,
+                &indices_for_refresh,
                 &current_tracks,
-                &current_columns,
-                &current_widths,
-                &activate_for_refresh,
-                current_track_path.as_deref(),
                 &current_query,
                 &current_filter,
             );
         });
 
-        let list_box_for_width = list_box.downgrade();
+        let list_view_for_width = list_view.downgrade();
         let columns_for_width = Rc::clone(&visible_columns);
         let on_column_width_changed: Rc<dyn Fn(&str, i32)> = Rc::new(move |column_id, width| {
             let index = columns_for_width
@@ -147,8 +276,8 @@ impl TrackList {
             let Some(index) = index else {
                 return;
             };
-            if let Some(list_box) = list_box_for_width.upgrade() {
-                update_rendered_column_width(&list_box, index, width);
+            if let Some(list_view) = list_view_for_width.upgrade() {
+                update_realized_column_width(&list_view, index, width);
             }
         });
 
@@ -156,11 +285,8 @@ impl TrackList {
         let search_query_for_sort = Rc::clone(&search_query);
         let library_filter_for_sort = Rc::clone(&library_filter);
         let sort_state_for_sort = Rc::clone(&sort_state);
-        let columns_for_sort = Rc::clone(&visible_columns);
-        let widths_for_sort = Rc::clone(&column_widths);
-        let list_box_for_sort = list_box.downgrade();
-        let activate_for_sort = Rc::clone(&on_track_activated);
-        let current_track_for_sort = Rc::clone(&current_track_path);
+        let string_list_for_sort = string_list.clone();
+        let indices_for_sort = Rc::clone(&visible_track_indices);
         let order_revision_for_sort = Rc::clone(&order_revision);
         let on_sort_state_changed_for_sort = Rc::clone(&on_sort_state_changed);
         let on_sort_changed: Rc<dyn Fn()> = Rc::new(move || {
@@ -177,23 +303,15 @@ impl TrackList {
             drop(current_tracks);
             order_revision_for_sort.set(order_revision_for_sort.get().wrapping_add(1));
 
-            if let Some(list_box) = list_box_for_sort.upgrade() {
-                let current_columns = columns_for_sort.borrow().clone();
-                let current_widths = widths_for_sort.borrow().clone();
-                let current_track_path = current_track_for_sort.borrow().clone();
-                let current_query = search_query_for_sort.borrow().clone();
-                let current_filter = library_filter_for_sort.borrow().clone();
-                render_track_rows(
-                    &list_box,
-                    &tracks_snapshot,
-                    &current_columns,
-                    &current_widths,
-                    &activate_for_sort,
-                    current_track_path.as_deref(),
-                    &current_query,
-                    &current_filter,
-                );
-            }
+            let current_query = search_query_for_sort.borrow().clone();
+            let current_filter = library_filter_for_sort.borrow().clone();
+            render_track_rows(
+                &string_list_for_sort,
+                &indices_for_sort,
+                &tracks_snapshot,
+                &current_query,
+                &current_filter,
+            );
         });
 
         let header = ColumnHeader::new(
@@ -215,7 +333,7 @@ impl TrackList {
         *header_scroll_slot.borrow_mut() = Some(header_scroll.downgrade());
 
         let header_grid_for_viewport = header.grid().downgrade();
-        let list_box_for_viewport = list_box.downgrade();
+        let list_view_for_viewport = list_view.downgrade();
         let columns_for_viewport = Rc::clone(&visible_columns);
         let widths_for_viewport = Rc::clone(&column_widths);
         let auto_width_for_viewport = Rc::clone(&auto_column_width_enabled);
@@ -231,8 +349,8 @@ impl TrackList {
             {
                 return glib::ControlFlow::Continue;
             }
-            if let (Some(list_box), Some(header_grid)) = (
-                list_box_for_viewport.upgrade(),
+            if let (Some(list_view), Some(header_grid)) = (
+                list_view_for_viewport.upgrade(),
                 header_grid_for_viewport.upgrade(),
             ) {
                 let current_columns = columns_for_viewport.borrow().clone();
@@ -241,7 +359,7 @@ impl TrackList {
                     &current_columns,
                     &widths_for_viewport,
                     &header_grid,
-                    &list_box,
+                    &list_view,
                 );
             }
             glib::ControlFlow::Continue
@@ -259,7 +377,7 @@ impl TrackList {
         scrolled.set_vexpand(true);
         scrolled.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
         scrolled.set_hadjustment(Some(&horizontal_adjustment));
-        scrolled.set_child(Some(&list_box));
+        scrolled.set_child(Some(&list_view));
 
         let body = gtk::Overlay::new();
         body.set_hexpand(true);
@@ -277,7 +395,10 @@ impl TrackList {
 
         Self {
             root,
-            list_box,
+            list_view,
+            string_list,
+            visible_track_indices,
+            realized_rows,
             empty_hint,
             tracks,
             search_query,
@@ -314,7 +435,7 @@ impl TrackList {
                 &visible,
                 &self.column_widths,
                 self.header.grid(),
-                &self.list_box,
+                &self.list_view,
             );
         } else {
             // Manual widths remain in the persistent file; automatic widths
@@ -329,8 +450,8 @@ impl TrackList {
         let widths = self.column_widths.borrow().clone();
         self.header.apply_widths(&visible, &widths);
         for (index, column) in columns::visible_specs(&visible).into_iter().enumerate() {
-            update_rendered_column_width(
-                &self.list_box,
+            update_realized_column_width(
+                &self.list_view,
                 index,
                 columns::column_width(column, &widths),
             );
@@ -360,9 +481,8 @@ impl TrackList {
         self.order_revision
             .set(self.order_revision.get().wrapping_add(1));
         self.tracks.borrow_mut().clear();
-        while let Some(child) = self.list_box.first_child() {
-            self.list_box.remove(&child);
-        }
+        self.visible_track_indices.borrow_mut().clear();
+        self.string_list.splice(0, self.string_list.n_items(), &[]);
         self.empty_hint.set_text("Сканування фонотеки…");
         self.empty_hint.set_visible(true);
     }
@@ -387,17 +507,11 @@ impl TrackList {
         }
 
         let tracks = self.tracks.borrow();
-        let visible_columns = self.visible_columns.borrow().clone();
-        let column_widths = self.column_widths.borrow().clone();
-        let current_track_path = self.current_track_path.borrow().clone();
         let current_filter = self.library_filter.borrow().clone();
         let visible_count = render_track_rows(
-            &self.list_box,
+            &self.string_list,
+            &self.visible_track_indices,
             tracks.as_slice(),
-            &visible_columns,
-            &column_widths,
-            &self.on_track_activated,
-            current_track_path.as_deref(),
             &query,
             &current_filter,
         );
@@ -419,17 +533,11 @@ impl TrackList {
         }
 
         let tracks = self.tracks.borrow();
-        let visible_columns = self.visible_columns.borrow().clone();
-        let column_widths = self.column_widths.borrow().clone();
-        let current_track_path = self.current_track_path.borrow().clone();
         let query = self.search_query.borrow().clone();
         let visible_count = render_track_rows(
-            &self.list_box,
+            &self.string_list,
+            &self.visible_track_indices,
             tracks.as_slice(),
-            &visible_columns,
-            &column_widths,
-            &self.on_track_activated,
-            current_track_path.as_deref(),
             &query,
             &filter,
         );
@@ -467,27 +575,7 @@ impl TrackList {
         *current_track_path = path.clone();
         drop(current_track_path);
 
-        let query = self.search_query.borrow().clone();
-        let terms = search_terms(&query);
-        let library_filter = self.library_filter.borrow().clone();
-        let tracks = self.tracks.borrow();
-        let mut visible_index = 0_i32;
-        for track in tracks.iter() {
-            if !track_matches_library_filter(track, &library_filter)
-                || !track_matches_terms(track, &terms)
-            {
-                continue;
-            }
-            let Some(row) = self.list_box.row_at_index(visible_index) else {
-                break;
-            };
-            if path.as_deref() == Some(track.path.as_path()) {
-                row.add_css_class("quiet-player-track-row-playing");
-            } else {
-                row.remove_css_class("quiet-player-track-row-playing");
-            }
-            visible_index += 1;
-        }
+        update_playing_rows(&self.realized_rows, path.as_deref());
     }
 
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
@@ -503,18 +591,12 @@ impl TrackList {
         *self.tracks.borrow_mut() = sorted_tracks.clone();
         self.order_revision
             .set(self.order_revision.get().wrapping_add(1));
-        let visible_columns = self.visible_columns.borrow().clone();
-        let column_widths = self.column_widths.borrow().clone();
-        let current_track_path = self.current_track_path.borrow().clone();
         let search_query = self.search_query.borrow().clone();
         let library_filter = self.library_filter.borrow().clone();
         let visible_count = render_track_rows(
-            &self.list_box,
+            &self.string_list,
+            &self.visible_track_indices,
             &sorted_tracks,
-            &visible_columns,
-            &column_widths,
-            &self.on_track_activated,
-            current_track_path.as_deref(),
             &search_query,
             &library_filter,
         );
@@ -556,7 +638,7 @@ fn apply_equal_column_widths(
     visible_columns: &[String],
     column_widths: &Rc<RefCell<HashMap<String, i32>>>,
     header_grid: &gtk::Grid,
-    list_box: &gtk::ListBox,
+    list_view: &gtk::ListView,
 ) {
     let count = visible_columns.len() as i32;
     if count == 0 || viewport_width <= 0 {
@@ -583,34 +665,52 @@ fn apply_equal_column_widths(
         .into_iter()
         .enumerate()
     {
-        update_rendered_column_width(list_box, index, columns::column_width(column, &widths));
+        update_realized_column_width(list_view, index, columns::column_width(column, &widths));
     }
 }
 
-fn update_rendered_column_width(list_box: &gtk::ListBox, column_index: usize, width: i32) {
-    let mut current = list_box.first_child();
-    while let Some(widget) = current {
-        current = widget.next_sibling();
+fn update_realized_column_width(list_view: &gtk::ListView, column_index: usize, width: i32) {
+    fn visit(widget: &gtk::Widget, column_index: usize, width: i32) {
+        if widget.has_css_class("quiet-player-track-row") {
+            if let Some(grid) = widget
+                .first_child()
+                .and_then(|child| child.downcast::<gtk::Grid>().ok())
+            {
+                if let Some(label) = grid
+                    .child_at(column_index as i32, 0)
+                    .and_then(|cell| cell.downcast::<gtk::Label>().ok())
+                {
+                    label.set_size_request(width, 30);
+                    label.set_max_width_chars((width / 8).max(1));
+                }
+            }
+        }
 
-        let Ok(row) = widget.downcast::<gtk::ListBoxRow>() else {
-            continue;
-        };
-        let Some(row_child) = row.child() else {
-            continue;
-        };
-        let Ok(grid) = row_child.downcast::<gtk::Grid>() else {
-            continue;
-        };
-        let Some(cell) = grid.child_at(column_index as i32, 0) else {
-            continue;
-        };
-        let Ok(label) = cell.downcast::<gtk::Label>() else {
-            continue;
-        };
-
-        label.set_size_request(width, 30);
-        label.set_max_width_chars((width / 8).max(1));
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            child = current.next_sibling();
+            visit(&current, column_index, width);
+        }
     }
+
+    visit(list_view.upcast_ref(), column_index, width);
+}
+
+fn update_playing_rows(
+    realized_rows: &Rc<RefCell<Vec<(PathBuf, glib::WeakRef<gtk::Widget>)>>>,
+    current_track_path: Option<&Path>,
+) {
+    realized_rows.borrow_mut().retain(|(row_path, weak)| {
+        let Some(widget) = weak.upgrade() else {
+            return false;
+        };
+        if current_track_path == Some(row_path.as_path()) {
+            widget.add_css_class("quiet-player-track-row-playing");
+        } else {
+            widget.remove_css_class("quiet-player-track-row-playing");
+        }
+        true
+    });
 }
 
 fn search_terms(query: &str) -> Vec<String> {
@@ -679,110 +779,32 @@ fn track_matches_terms(track: &TrackInfo, terms: &[String]) -> bool {
 }
 
 fn render_track_rows(
-    list_box: &gtk::ListBox,
+    string_list: &gtk::StringList,
+    visible_track_indices: &Rc<RefCell<Vec<usize>>>,
     tracks: &[TrackInfo],
-    visible_columns: &[String],
-    column_widths: &HashMap<String, i32>,
-    on_track_activated: &Rc<dyn Fn(PathBuf)>,
-    current_track_path: Option<&Path>,
     search_query: &str,
     library_filter: &(Option<String>, Option<String>),
 ) -> usize {
-    while let Some(child) = list_box.first_child() {
-        list_box.remove(&child);
-    }
-
     let terms = search_terms(search_query);
-    let mut visible_count = 0_usize;
-    for track in tracks
+    let indices: Vec<usize> = tracks
         .iter()
-        .filter(|track| track_matches_library_filter(track, library_filter))
-        .filter(|track| track_matches_terms(track, &terms))
-    {
-        let index = visible_count;
-        visible_count += 1;
-        let row = gtk::ListBoxRow::new();
-        row.set_activatable(false);
-        let row_for_click = row.downgrade();
-        let list_box_for_click = list_box.downgrade();
-        let row_path = track.path.clone();
-        let activate_track = Rc::clone(on_track_activated);
+        .enumerate()
+        .filter(|(_, track)| track_matches_library_filter(track, library_filter))
+        .filter(|(_, track)| track_matches_terms(track, &terms))
+        .map(|(index, _)| index)
+        .collect();
 
-        let click = gtk::GestureClick::new();
-        click.set_button(gtk::gdk::BUTTON_PRIMARY);
-        click.set_propagation_phase(gtk::PropagationPhase::Capture);
-        click.connect_pressed(move |gesture, press_count, _x, _y| {
-            let control_pressed = gesture
-                .current_event_state()
-                .contains(gtk::gdk::ModifierType::CONTROL_MASK);
-            let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
-            if let (Some(row), Some(list_box)) =
-                (row_for_click.upgrade(), list_box_for_click.upgrade())
-            {
-                if control_pressed {
-                    if row.is_selected() {
-                        list_box.unselect_row(&row);
-                    } else {
-                        list_box.select_row(Some(&row));
-                    }
-                } else {
-                    list_box.unselect_all();
-                    list_box.select_row(Some(&row));
-                }
+    // Store the backing indices before notifying GListModel. GTK can bind
+    // visible list items synchronously in response to the splice operation.
+    *visible_track_indices.borrow_mut() = indices.clone();
+    let item_values: Vec<String> = indices
+        .iter()
+        .map(|index| tracks[*index].path.to_string_lossy().into_owned())
+        .collect();
+    let item_refs: Vec<&str> = item_values.iter().map(String::as_str).collect();
+    string_list.splice(0, string_list.n_items(), &item_refs);
 
-                // Keyboard shortcuts (including GtkListBox's native Ctrl+A)
-                // should apply to the track list after a row has been clicked.
-                list_box.grab_focus();
-            }
-            if press_count == 2 {
-                activate_track(row_path.clone());
-            }
-        });
-        row.add_controller(click);
-        row.add_css_class("quiet-player-track-row");
-        row.add_css_class(if index % 2 == 0 {
-            "quiet-player-track-row-odd"
-        } else {
-            "quiet-player-track-row-even"
-        });
-        if current_track_path == Some(track.path.as_path()) {
-            row.add_css_class("quiet-player-track-row-playing");
-        }
-        let file_path = track.path.to_string_lossy();
-        crate::tooltips::set_tooltip_text(&row, Some(file_path.as_ref()));
-
-        let grid = gtk::Grid::new();
-        grid.set_hexpand(true);
-        grid.set_vexpand(false);
-        grid.set_column_spacing(18);
-        grid.set_margin_start(18);
-        grid.set_margin_end(18);
-        grid.set_size_request(-1, 30);
-
-        for (index, column) in visible_specs(visible_columns).into_iter().enumerate() {
-            let value = column_value(track, column.id);
-            let label = gtk::Label::new(Some(&value));
-            // Make the label fill its grid cell, while keeping the cell width
-            // bounded by the column specification. Long text is ellipsized.
-            label.set_halign(gtk::Align::Fill);
-            label.set_valign(gtk::Align::Center);
-            label.set_xalign(if column.right_align { 1.0 } else { 0.0 });
-            label.set_hexpand(false);
-            label.set_single_line_mode(true);
-            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            let column_width = columns::column_width(column, column_widths);
-            label.set_max_width_chars((column_width / 8).max(1));
-            label.set_overflow(gtk::Overflow::Hidden);
-            label.set_size_request(column_width, 30);
-            crate::tooltips::set_tooltip_text(&label, Some(&value));
-            grid.attach(&label, index as i32, 0, 1, 1);
-        }
-
-        row.set_child(Some(&grid));
-        list_box.append(&row);
-    }
-
-    visible_count
+    indices.len()
 }
 
 #[cfg(test)]

@@ -403,6 +403,11 @@ window.light .quiet-player-column-resize-handle:hover {
     background-color: transparent;
 }
 
+.quiet-player-track-list > row {
+    padding: 0;
+    margin: 0;
+}
+
 .quiet-player-track-row {
     min-height: 30px;
 }
@@ -431,21 +436,21 @@ window.light .quiet-player-track-row label {
     color: #252529;
 }
 
-window.dark .quiet-player-track-row:hover {
+window.dark .quiet-player-track-list > row:hover > .quiet-player-track-row {
     background-color: rgba(255, 255, 255, 0.01);
 }
 
-window.light .quiet-player-track-row:hover {
+window.light .quiet-player-track-list > row:hover > .quiet-player-track-row {
     background-color: rgba(70, 70, 78, 0.06);
 }
 
-window.dark .quiet-player-track-row:selected,
-window.dark .quiet-player-track-row:selected:hover {
+window.dark .quiet-player-track-list > row:selected > .quiet-player-track-row,
+window.dark .quiet-player-track-list > row:selected:hover > .quiet-player-track-row {
     background-color: rgba(255, 255, 255, 0.03);
 }
 
-window.light .quiet-player-track-row:selected,
-window.light .quiet-player-track-row:selected:hover {
+window.light .quiet-player-track-list > row:selected > .quiet-player-track-row,
+window.light .quiet-player-track-list > row:selected:hover > .quiet-player-track-row {
     background-color: rgba(70, 70, 78, 0.14);
 }
 
