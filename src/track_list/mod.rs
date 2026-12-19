@@ -51,7 +51,9 @@ impl TrackList {
         let list_box = gtk::ListBox::new();
         list_box.set_hexpand(true);
         list_box.set_vexpand(true);
-        list_box.set_selection_mode(gtk::SelectionMode::Single);
+        // quiet-player-multiple-selection
+        list_box.set_selection_mode(gtk::SelectionMode::Multiple);
+        list_box.set_focusable(true);
         list_box.set_activate_on_single_click(false);
         list_box.add_css_class("quiet-player-track-list");
 
@@ -627,11 +629,27 @@ fn render_track_rows(
         click.set_button(gtk::gdk::BUTTON_PRIMARY);
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
         click.connect_pressed(move |gesture, press_count, _x, _y| {
+            let control_pressed = gesture
+                .current_event_state()
+                .contains(gtk::gdk::ModifierType::CONTROL_MASK);
             let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
             if let (Some(row), Some(list_box)) =
                 (row_for_click.upgrade(), list_box_for_click.upgrade())
             {
-                list_box.select_row(Some(&row));
+                if control_pressed {
+                    if row.is_selected() {
+                        list_box.unselect_row(&row);
+                    } else {
+                        list_box.select_row(Some(&row));
+                    }
+                } else {
+                    list_box.unselect_all();
+                    list_box.select_row(Some(&row));
+                }
+
+                // Keyboard shortcuts (including GtkListBox's native Ctrl+A)
+                // should apply to the track list after a row has been clicked.
+                list_box.grab_focus();
             }
             if press_count == 2 {
                 activate_track(row_path.clone());
