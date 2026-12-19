@@ -22,7 +22,7 @@ use crate::tool_bar::ToolBar;
 use crate::track_list::TrackList;
 
 const WINDOW_WIDTH: i32 = 1100;
-const WINDOW_HEIGHT: i32 = 260;
+const WINDOW_HEIGHT: i32 = 600;
 
 pub fn run() -> glib::ExitCode {
     let app = Application::builder()
@@ -430,14 +430,22 @@ fn show_window(
     spacer.set_hexpand(true);
     tool_bar.panel().append(&spacer);
 
+    let settings_icon_file = gio::File::for_path(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/icons/hicolor/scalable/actions/preferences-system-symbolic.svg"),
+    );
+    let settings_icon = gtk::IconPaintable::for_file(&settings_icon_file, 16, 1);
+    let settings_image = gtk::Image::from_paintable(Some(&settings_icon));
+    settings_image.add_css_class("quiet-player-settings-icon");
     let settings_button = gtk::Button::builder()
-        .icon_name("application-menu-symbolic")
+        .child(&settings_image)
         .has_frame(false)
         .focusable(false)
         .build();
     crate::tooltips::set_tooltip_text(&settings_button, Some("Налаштування"));
     settings_button.add_css_class("flat");
-    settings_button.set_size_request(40, 40);
+    settings_button.add_css_class("quiet-player-settings-button");
+    settings_button.set_valign(gtk::Align::Center);
     settings_button.set_margin_end(8);
 
     let settings_window_for_button = settings_window.clone();

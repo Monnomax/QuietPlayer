@@ -194,6 +194,16 @@ window.light .quiet-player-tool-bar-panel {
     background-color: #f5f5f6;
 }
 
+image.quiet-player-settings-icon {
+    color: #646464;
+}
+
+button.quiet-player-settings-button {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+}
+
 /* --------------------------- Playback progress ---------------------- */
 
 progressbar.quiet-player-progress {
@@ -211,19 +221,19 @@ progressbar.quiet-player-progress > trough {
 }
 
 window.dark progressbar.quiet-player-progress > trough {
-    background-color: rgba(128, 239, 128, 0.1);
+    background-color: rgba(255, 255, 255, 0.1);
 }
 
 window.dark progressbar.quiet-player-progress > trough > progress {
-    background-color: rgba(128, 239, 128, 0.2);
+    background-color: rgba(255, 255, 255, 0.2);
 }
 
 window.light progressbar.quiet-player-progress > trough {
-    background-color: rgba(65, 65, 72, 0.22);
+    background-color: rgba(0, 0, 0, 0.1);
 }
 
 window.light progressbar.quiet-player-progress > trough > progress {
-    background-color: rgba(65, 65, 72, 0.78);
+    background-color: rgba(0, 0, 0, 0.2);
 }
 
 progressbar.quiet-player-progress > trough > progress {
@@ -243,7 +253,7 @@ window.light .quiet-player-column-header-row {
 }
 
 .quiet-player-column-header label {
-    font-size: 0.85em;
+    font-size: 11px;
     font-weight: 600;
 }
 
@@ -303,7 +313,7 @@ window.light .quiet-player-track-row label {
 }
 
 window.dark .quiet-player-track-row:hover {
-    background-color: rgba(128, 239, 128, 0.01);
+    background-color: rgba(255, 255, 255, 0.01);
 }
 
 window.light .quiet-player-track-row:hover {
@@ -312,7 +322,7 @@ window.light .quiet-player-track-row:hover {
 
 window.dark .quiet-player-track-row:selected,
 window.dark .quiet-player-track-row:selected:hover {
-    background-color: rgba(128, 239, 128, 0.05);
+    background-color: rgba(255, 255, 255, 0.03);
 }
 
 window.light .quiet-player-track-row:selected,
@@ -322,7 +332,7 @@ window.light .quiet-player-track-row:selected:hover {
 
 window.dark .quiet-player-track-row-playing,
 window.dark .quiet-player-track-row-playing:hover {
-    background-color: rgba(128, 239, 128, 0.1);
+    background-color: rgba(255, 255, 255, 0.06);
 }
 
 window.light .quiet-player-track-row-playing,

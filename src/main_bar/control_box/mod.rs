@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,15 +18,26 @@ const ICON_SHUFFLE_OFF: &str = "media-playlist-no-shuffle-symbolic";
 pub struct ControlBox {
     root: gtk::Box,
     shuffle: gtk::Button,
+    shuffle_icon: gtk::Image,
     previous: gtk::Button,
     play_pause: gtk::Button,
+    play_pause_icon: gtk::Image,
     next: gtk::Button,
     repeat: gtk::Button,
+    repeat_icon: gtk::Image,
 }
 
-fn icon_button(icon_name: &str, tooltip: &str, css_class: &str) -> gtk::Button {
+fn icon_path(icon_name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("data/icons/hicolor/scalable/actions")
+        .join(format!("{icon_name}.svg"))
+}
+
+fn icon_button(icon_name: &str, tooltip: &str, css_class: &str) -> (gtk::Button, gtk::Image) {
+    let image = gtk::Image::from_file(icon_path(icon_name));
+    image.set_pixel_size(16);
     let button = gtk::Button::builder()
-        .icon_name(icon_name)
+        .child(&image)
         .has_frame(false)
         .focusable(false)
         .build();
@@ -33,7 +45,7 @@ fn icon_button(icon_name: &str, tooltip: &str, css_class: &str) -> gtk::Button {
     button.add_css_class("flat");
     button.add_css_class("quiet-player-control-button");
     button.add_css_class(css_class);
-    button
+    (button, image)
 }
 
 impl ControlBox {
@@ -49,27 +61,27 @@ impl ControlBox {
         root.set_vexpand(false);
         root.set_homogeneous(false);
 
-        let shuffle = icon_button(
+        let (shuffle, shuffle_icon) = icon_button(
             ICON_SHUFFLE_OFF,
             "Увімкнути випадкове відтворення",
             "quiet-player-control-button-shuffle",
         );
-        let previous = icon_button(
+        let (previous, _) = icon_button(
             ICON_PREVIOUS,
             "Клік: початок треку; подвійний клік: попередній трек; утримання: назад на 5 с",
             "quiet-player-control-button-previous",
         );
-        let play_pause = icon_button(
+        let (play_pause, play_pause_icon) = icon_button(
             ICON_PLAY,
             "Клік: відтворення / пауза; утримання: зупинити й очистити метадані",
             "quiet-player-control-button-play-pause",
         );
-        let next = icon_button(
+        let (next, _) = icon_button(
             ICON_NEXT,
             "Клік: наступний трек; утримання: вперед на 5 с",
             "quiet-player-control-button-next",
         );
-        let repeat = icon_button(
+        let (repeat, repeat_icon) = icon_button(
             ICON_REPEAT_OFF,
             "Повтор вимкнено",
             "quiet-player-control-button-repeat",
@@ -117,10 +129,13 @@ impl ControlBox {
         Self {
             root,
             shuffle,
+            shuffle_icon,
             previous,
             play_pause,
+            play_pause_icon,
             next,
             repeat,
+            repeat_icon,
         }
     }
 
@@ -129,16 +144,18 @@ impl ControlBox {
     }
 
     pub fn update(&self, snapshot: &PlaybackSnapshot) {
-        self.play_pause.set_icon_name(if snapshot.is_playing {
-            ICON_PAUSE
-        } else {
-            ICON_PLAY
-        });
+        self.play_pause_icon
+            .set_from_file(Some(icon_path(if snapshot.is_playing {
+                ICON_PAUSE
+            } else {
+                ICON_PLAY
+            })));
         self.play_pause.set_sensitive(snapshot.has_track);
         self.previous.set_sensitive(snapshot.has_track);
         self.next.set_sensitive(snapshot.has_track);
 
-        self.repeat.set_icon_name(snapshot.repeat_mode.icon_name());
+        self.repeat_icon
+            .set_from_file(Some(icon_path(snapshot.repeat_mode.icon_name())));
         crate::tooltips::set_tooltip_text(&self.repeat, Some(snapshot.repeat_mode.tooltip()));
         if snapshot.repeat_mode == crate::playback::RepeatMode::Off {
             self.repeat.remove_css_class("suggested-action");
@@ -147,14 +164,16 @@ impl ControlBox {
         }
 
         if snapshot.shuffle_enabled {
-            self.shuffle.set_icon_name(ICON_SHUFFLE);
+            self.shuffle_icon
+                .set_from_file(Some(icon_path(ICON_SHUFFLE)));
             self.shuffle.add_css_class("suggested-action");
             crate::tooltips::set_tooltip_text(
                 &self.shuffle,
                 Some("Випадкове відтворення увімкнено"),
             );
         } else {
-            self.shuffle.set_icon_name(ICON_SHUFFLE_OFF);
+            self.shuffle_icon
+                .set_from_file(Some(icon_path(ICON_SHUFFLE_OFF)));
             self.shuffle.remove_css_class("suggested-action");
             crate::tooltips::set_tooltip_text(
                 &self.shuffle,
