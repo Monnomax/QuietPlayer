@@ -13,6 +13,7 @@ pub struct Timecodes {
     metadata: gtk::Label,
     current: gtk::Label,
     total: gtk::Label,
+    current_remaining_mode: Rc<Cell<bool>>,
     remaining_mode: Rc<Cell<bool>>,
 }
 
@@ -28,6 +29,34 @@ fn format_time(position: Duration) -> String {
     } else {
         format!("{total_minutes}:{seconds:02}")
     }
+}
+
+fn update_current_tooltip(current: &gtk::Label, show_remaining: bool) {
+    crate::tooltips::set_tooltip_text(
+        current,
+        Some(if show_remaining {
+            "Клацніть, щоб показати час від початку"
+        } else {
+            "Клацніть, щоб показати час до завершення"
+        }),
+    );
+}
+
+fn update_total_tooltip(total: &gtk::Label, show_remaining: bool) {
+    crate::tooltips::set_tooltip_text(
+        total,
+        Some(if show_remaining {
+            "Клацніть, щоб показати загальну тривалість"
+        } else {
+            "Клацніть, щоб показати час до завершення"
+        }),
+    );
+}
+
+fn toggle_remaining_mode(remaining_mode: &Cell<bool>, total: &gtk::Label) {
+    let show_remaining = !remaining_mode.get();
+    remaining_mode.set(show_remaining);
+    update_total_tooltip(total, show_remaining);
 }
 
 impl Timecodes {
@@ -47,6 +76,8 @@ impl Timecodes {
         current.set_valign(gtk::Align::Center);
         current.set_xalign(0.0);
         current.add_css_class("quiet-player-info-details");
+        current.set_cursor_from_name(Some("pointer"));
+        current.add_css_class("quiet-player-clickable-timecode");
         root.add_overlay(&current);
 
         let total = gtk::Label::new(Some("00:00"));
@@ -56,26 +87,31 @@ impl Timecodes {
         total.add_css_class("quiet-player-info-details");
         total.set_cursor_from_name(Some("pointer"));
         total.add_css_class("quiet-player-clickable-timecode");
-        crate::tooltips::set_tooltip_text(&total, Some("Клацніть, щоб показати час до завершення"));
 
+        let current_remaining_mode = Rc::new(Cell::new(false));
         let remaining_mode = Rc::new(Cell::new(false));
-        let click = gtk::GestureClick::new();
-        click.set_button(gtk::gdk::BUTTON_PRIMARY);
-        let mode_for_click = Rc::clone(&remaining_mode);
-        let total_for_click = total.clone();
-        click.connect_pressed(move |_, _, _, _| {
-            let show_remaining = !mode_for_click.get();
-            mode_for_click.set(show_remaining);
-            crate::tooltips::set_tooltip_text(
-                &total_for_click,
-                Some(if show_remaining {
-                    "Клацніть, щоб показати загальну тривалість"
-                } else {
-                    "Клацніть, щоб показати час до завершення"
-                }),
-            );
+        update_current_tooltip(&current, false);
+        update_total_tooltip(&total, false);
+
+        let total_click = gtk::GestureClick::new();
+        total_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        let mode_for_total = Rc::clone(&remaining_mode);
+        let total_for_total = total.clone();
+        total_click.connect_pressed(move |_, _, _, _| {
+            toggle_remaining_mode(&mode_for_total, &total_for_total);
         });
-        total.add_controller(click);
+        total.add_controller(total_click);
+
+        let current_click = gtk::GestureClick::new();
+        current_click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        let mode_for_current = Rc::clone(&current_remaining_mode);
+        let current_for_current = current.clone();
+        current_click.connect_pressed(move |_, _, _, _| {
+            let show_remaining = !mode_for_current.get();
+            mode_for_current.set(show_remaining);
+            update_current_tooltip(&current_for_current, show_remaining);
+        });
+        current.add_controller(current_click);
         root.add_overlay(&total);
 
         Self {
@@ -83,6 +119,7 @@ impl Timecodes {
             metadata,
             current,
             total,
+            current_remaining_mode,
             remaining_mode,
         }
     }
@@ -93,14 +130,7 @@ impl Timecodes {
 
     pub fn set_remaining_mode(&self, show_remaining: bool) {
         self.remaining_mode.set(show_remaining);
-        crate::tooltips::set_tooltip_text(
-            &self.total,
-            Some(if show_remaining {
-                "Клацніть, щоб показати загальну тривалість"
-            } else {
-                "Клацніть, щоб показати час до завершення"
-            }),
-        );
+        update_total_tooltip(&self.total, show_remaining);
     }
 
     pub fn remaining_mode(&self) -> bool {
@@ -112,7 +142,17 @@ impl Timecodes {
     }
 
     pub fn update(&self, snapshot: &PlaybackSnapshot) {
-        self.current.set_text(&format_time(snapshot.position));
+        let current_text = snapshot
+            .duration
+            .map(|duration| {
+                if self.current_remaining_mode.get() {
+                    format_time(duration.saturating_sub(snapshot.position))
+                } else {
+                    format_time(snapshot.position)
+                }
+            })
+            .unwrap_or_else(|| format_time(snapshot.position));
+        self.current.set_text(&current_text);
         let total_text = snapshot
             .duration
             .map(|duration| {
