@@ -390,6 +390,11 @@ fn show_window(
         initial_auto_column_width,
         on_sort_state_changed,
     );
+    let track_list_for_search = track_list.clone();
+    main_bar.connect_search_changed(move |query| {
+        track_list_for_search.set_search_query(&query);
+    });
+
     track_list.set_current_track(controller.current_path().as_deref());
     root.append(track_list.widget());
     track_list.set_scanning();

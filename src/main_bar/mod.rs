@@ -18,6 +18,7 @@ pub struct MainBar {
     controls: control_box::ControlBox,
     artwork: art_box::ArtBox,
     info: info_box::InfoBox,
+    search: search_box::SearchBox,
 }
 
 impl MainBar {
@@ -68,11 +69,19 @@ impl MainBar {
             controls,
             artwork,
             info,
+            search,
         }
     }
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    pub fn connect_search_changed<F>(&self, callback: F)
+    where
+        F: Fn(String) + 'static,
+    {
+        self.search.connect_search_changed(callback);
     }
 
     /// Adds native maximize-on-double-click and Wayland window dragging to MainBar.
@@ -85,6 +94,38 @@ impl MainBar {
         use std::cell::{Cell, RefCell};
 
         let debug = std::env::var_os("QUIET_PLAYER_GESTURE_DEBUG").is_some();
+
+        // quiet-player-clear-search-focus
+        // Clicking elsewhere in the window should dismiss the SearchEntry focus ring.
+        // A click on a non-focusable widget does not necessarily move GTK keyboard focus,
+        // so observe pointer presses at the window level and clear only SearchEntry focus.
+        let focus_click = gtk::GestureClick::new();
+        focus_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+        let window_for_focus = window.downgrade();
+        focus_click.connect_pressed(move |gesture, _press_count, x, y| {
+            if let Some(window) = window_for_focus.upgrade() {
+                let target_is_search_entry = window
+                    .pick(x, y, gtk::PickFlags::DEFAULT)
+                    .map(|target| widget_is_inside_search_entry(&target))
+                    .unwrap_or(false);
+
+                if !target_is_search_entry {
+                    let focus_is_search_entry = gtk::prelude::GtkWindowExt::focus(&window)
+                        .map(|focused| widget_is_inside_search_entry(&focused))
+                        .unwrap_or(false);
+
+                    if focus_is_search_entry {
+                        gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+                    }
+                }
+            }
+
+            // Do not claim the click; normal buttons, rows, and MainBar gestures
+            // must continue to receive their original pointer events.
+            let _ = gesture.set_state(gtk::EventSequenceState::Denied);
+        });
+        window.add_controller(focus_click);
 
         if debug {
             window.connect_maximized_notify(|window| {
@@ -295,6 +336,19 @@ impl MainBar {
     pub fn clear_track_info(&self) {
         self.info.set_metadata("", "");
         self.artwork.set_artwork(None, None);
+    }
+}
+
+fn widget_is_inside_search_entry(widget: &gtk::Widget) -> bool {
+    let mut current = widget.clone();
+    loop {
+        if current.is::<gtk::SearchEntry>() {
+            return true;
+        }
+        let Some(parent) = current.parent() else {
+            return false;
+        };
+        current = parent;
     }
 }
 

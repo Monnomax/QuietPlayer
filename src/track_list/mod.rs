@@ -21,6 +21,8 @@ pub struct TrackList {
     list_box: gtk::ListBox,
     empty_hint: gtk::Label,
     tracks: Rc<RefCell<Vec<TrackInfo>>>,
+    search_query: Rc<RefCell<String>>,
+    scanning: Rc<Cell<bool>>,
     current_track_path: Rc<RefCell<Option<PathBuf>>>,
     visible_columns: Rc<RefCell<Vec<String>>>,
     column_widths: Rc<RefCell<HashMap<String, i32>>>,
@@ -55,6 +57,8 @@ impl TrackList {
 
         let on_track_activated: Rc<dyn Fn(PathBuf)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
+        let search_query = Rc::new(RefCell::new(String::new()));
+        let scanning = Rc::new(Cell::new(false));
         let current_track_path = Rc::new(RefCell::new(None::<PathBuf>));
         let visible_columns = Rc::new(RefCell::new(load_visible_columns()));
         let column_widths = Rc::new(RefCell::new(columns::load_column_widths()));
@@ -79,6 +83,7 @@ impl TrackList {
 
         let list_box_for_refresh = list_box.downgrade();
         let tracks_for_refresh = Rc::clone(&tracks);
+        let search_query_for_refresh = Rc::clone(&search_query);
         let columns_for_refresh = Rc::clone(&visible_columns);
         let widths_for_refresh = Rc::clone(&column_widths);
         let activate_for_refresh = Rc::clone(&on_track_activated);
@@ -113,6 +118,7 @@ impl TrackList {
             let current_tracks = tracks_for_refresh.borrow().clone();
             let current_widths = widths_for_refresh.borrow().clone();
             let current_track_path = current_track_for_refresh.borrow().clone();
+            let current_query = search_query_for_refresh.borrow().clone();
             render_track_rows(
                 &list_box,
                 &current_tracks,
@@ -120,6 +126,7 @@ impl TrackList {
                 &current_widths,
                 &activate_for_refresh,
                 current_track_path.as_deref(),
+                &current_query,
             );
         });
 
@@ -139,6 +146,7 @@ impl TrackList {
         });
 
         let tracks_for_sort = Rc::clone(&tracks);
+        let search_query_for_sort = Rc::clone(&search_query);
         let sort_state_for_sort = Rc::clone(&sort_state);
         let columns_for_sort = Rc::clone(&visible_columns);
         let widths_for_sort = Rc::clone(&column_widths);
@@ -165,6 +173,7 @@ impl TrackList {
                 let current_columns = columns_for_sort.borrow().clone();
                 let current_widths = widths_for_sort.borrow().clone();
                 let current_track_path = current_track_for_sort.borrow().clone();
+                let current_query = search_query_for_sort.borrow().clone();
                 render_track_rows(
                     &list_box,
                     &tracks_snapshot,
@@ -172,6 +181,7 @@ impl TrackList {
                     &current_widths,
                     &activate_for_sort,
                     current_track_path.as_deref(),
+                    &current_query,
                 );
             }
         });
@@ -260,6 +270,8 @@ impl TrackList {
             list_box,
             empty_hint,
             tracks,
+            search_query,
+            scanning,
             current_track_path,
             visible_columns,
             column_widths,
@@ -333,6 +345,7 @@ impl TrackList {
     }
 
     pub fn set_scanning(&self) {
+        self.scanning.set(true);
         self.order_revision
             .set(self.order_revision.get().wrapping_add(1));
         self.tracks.borrow_mut().clear();
@@ -341,6 +354,51 @@ impl TrackList {
         }
         self.empty_hint.set_text("Сканування фонотеки…");
         self.empty_hint.set_visible(true);
+    }
+
+    pub fn set_search_query(&self, query: &str) {
+        let query = query.trim().to_owned();
+        if *self.search_query.borrow() == query {
+            return;
+        }
+        *self.search_query.borrow_mut() = query.clone();
+
+        // Keep the scanning message visible until the background scan completes.
+        if self.scanning.get() {
+            return;
+        }
+
+        let tracks = self.tracks.borrow();
+        let visible_columns = self.visible_columns.borrow().clone();
+        let column_widths = self.column_widths.borrow().clone();
+        let current_track_path = self.current_track_path.borrow().clone();
+        let visible_count = render_track_rows(
+            &self.list_box,
+            tracks.as_slice(),
+            &visible_columns,
+            &column_widths,
+            &self.on_track_activated,
+            current_track_path.as_deref(),
+            &query,
+        );
+        self.update_empty_hint(tracks.len(), visible_count);
+    }
+
+    fn update_empty_hint(&self, total_count: usize, visible_count: usize) {
+        if self.scanning.get() {
+            return;
+        }
+
+        if total_count == 0 {
+            self.empty_hint
+                .set_text("У доданих теках не знайдено аудіофайлів");
+            self.empty_hint.set_visible(true);
+        } else if visible_count == 0 {
+            self.empty_hint.set_text("За запитом нічого не знайдено");
+            self.empty_hint.set_visible(true);
+        } else {
+            self.empty_hint.set_visible(false);
+        }
     }
 
     pub fn set_current_track(&self, path: Option<&Path>) {
@@ -352,19 +410,28 @@ impl TrackList {
         *current_track_path = path.clone();
         drop(current_track_path);
 
-        for (index, track) in self.tracks.borrow().iter().enumerate() {
-            let Some(row) = self.list_box.row_at_index(index as i32) else {
+        let query = self.search_query.borrow().clone();
+        let terms = search_terms(&query);
+        let tracks = self.tracks.borrow();
+        let mut visible_index = 0_i32;
+        for track in tracks.iter() {
+            if !track_matches_terms(track, &terms) {
                 continue;
+            }
+            let Some(row) = self.list_box.row_at_index(visible_index) else {
+                break;
             };
             if path.as_deref() == Some(track.path.as_path()) {
                 row.add_css_class("quiet-player-track-row-playing");
             } else {
                 row.remove_css_class("quiet-player-track-row-playing");
             }
+            visible_index += 1;
         }
     }
 
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
+        self.scanning.set(false);
         let mut sorted_tracks = tracks.to_vec();
         let sort_criteria = self.sort_state.borrow().clone();
         if !sort_criteria.is_empty() {
@@ -379,22 +446,17 @@ impl TrackList {
         let visible_columns = self.visible_columns.borrow().clone();
         let column_widths = self.column_widths.borrow().clone();
         let current_track_path = self.current_track_path.borrow().clone();
-        render_track_rows(
+        let search_query = self.search_query.borrow().clone();
+        let visible_count = render_track_rows(
             &self.list_box,
             &sorted_tracks,
             &visible_columns,
             &column_widths,
             &self.on_track_activated,
             current_track_path.as_deref(),
+            &search_query,
         );
-
-        if sorted_tracks.is_empty() {
-            self.empty_hint
-                .set_text("У доданих теках не знайдено аудіофайлів");
-            self.empty_hint.set_visible(true);
-        } else {
-            self.empty_hint.set_visible(false);
-        }
+        self.update_empty_hint(sorted_tracks.len(), visible_count);
     }
 }
 
@@ -489,6 +551,50 @@ fn update_rendered_column_width(list_box: &gtk::ListBox, column_index: usize, wi
     }
 }
 
+fn search_terms(query: &str) -> Vec<String> {
+    query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+#[cfg(test)]
+fn track_matches_search(track: &TrackInfo, query: &str) -> bool {
+    track_matches_terms(track, &search_terms(query))
+}
+
+fn track_matches_terms(track: &TrackInfo, terms: &[String]) -> bool {
+    if terms.is_empty() {
+        return true;
+    }
+
+    let mut searchable = String::new();
+    let mut push_value = |value: &str| {
+        if !value.is_empty() {
+            searchable.push_str(value);
+            searchable.push(' ');
+        }
+    };
+
+    push_value(&track.title);
+    push_value(&track.artist);
+    push_value(&track.album);
+    push_value(&track.duration);
+    let path = track.path.to_string_lossy();
+    push_value(path.as_ref());
+    if let Some(number) = track.track_number {
+        push_value("track");
+        push_value(&number.to_string());
+    }
+    if let Some(number) = track.disc_number {
+        push_value("disc");
+        push_value(&number.to_string());
+    }
+    for value in track.metadata.values() {
+        push_value(value);
+    }
+
+    let searchable = searchable.to_lowercase();
+    terms.iter().all(|term| searchable.contains(term.as_str()))
+}
+
 fn render_track_rows(
     list_box: &gtk::ListBox,
     tracks: &[TrackInfo],
@@ -496,12 +602,20 @@ fn render_track_rows(
     column_widths: &HashMap<String, i32>,
     on_track_activated: &Rc<dyn Fn(PathBuf)>,
     current_track_path: Option<&Path>,
-) {
+    search_query: &str,
+) -> usize {
     while let Some(child) = list_box.first_child() {
         list_box.remove(&child);
     }
 
-    for (index, track) in tracks.iter().enumerate() {
+    let terms = search_terms(search_query);
+    let mut visible_count = 0_usize;
+    for track in tracks
+        .iter()
+        .filter(|track| track_matches_terms(track, &terms))
+    {
+        let index = visible_count;
+        visible_count += 1;
         let row = gtk::ListBoxRow::new();
         row.set_activatable(false);
         let row_for_click = row.downgrade();
@@ -565,5 +679,67 @@ fn render_track_rows(
 
         row.set_child(Some(&grid));
         list_box.append(&row);
+    }
+
+    visible_count
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::track_matches_search;
+    use crate::media::library::TrackInfo;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn sample_track() -> TrackInfo {
+        let mut metadata = HashMap::new();
+        metadata.insert("genre".to_owned(), "Alternative Rock".to_owned());
+        metadata.insert("year_date".to_owned(), "2000".to_owned());
+
+        TrackInfo {
+            path: PathBuf::from("/music/Coldplay/Parachutes/Yellow.flac"),
+            title: "Yellow".to_owned(),
+            artist: "Coldplay".to_owned(),
+            album: "Parachutes".to_owned(),
+            track_number: Some(4),
+            disc_number: Some(1),
+            metadata,
+            duration: "4:29".to_owned(),
+        }
+    }
+
+    #[test]
+    fn empty_query_matches_every_track() {
+        assert!(track_matches_search(&sample_track(), "  \t"));
+    }
+
+    #[test]
+    fn query_is_case_insensitive_and_can_match_across_fields() {
+        assert!(track_matches_search(&sample_track(), "cOLDplay PARACHUTES"));
+    }
+
+    #[test]
+    fn every_query_word_must_match() {
+        assert!(!track_matches_search(
+            &sample_track(),
+            "Coldplay nonexistent"
+        ));
+    }
+
+    #[test]
+    fn path_format_duration_numbers_and_metadata_are_searchable() {
+        let track = sample_track();
+        assert!(track_matches_search(&track, "yellow flac"));
+        assert!(track_matches_search(&track, "track 4"));
+        assert!(track_matches_search(&track, "disc 1"));
+        assert!(track_matches_search(&track, "4:29"));
+        assert!(track_matches_search(&track, "alternative rock 2000"));
+    }
+
+    #[test]
+    fn unicode_case_is_ignored() {
+        let mut track = sample_track();
+        track.title = "Київ".to_owned();
+        assert!(track_matches_search(&track, "КИЇВ"));
     }
 }

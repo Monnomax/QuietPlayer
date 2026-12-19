@@ -4,6 +4,7 @@ use adw::prelude::*;
 #[derive(Clone)]
 pub struct SearchBox {
     root: gtk::Box,
+    entry: gtk::SearchEntry,
 }
 
 impl SearchBox {
@@ -22,10 +23,19 @@ impl SearchBox {
         entry.set_valign(gtk::Align::Center);
         root.append(&entry);
 
-        Self { root }
+        Self { root, entry }
     }
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    pub fn connect_search_changed<F>(&self, callback: F)
+    where
+        F: Fn(String) + 'static,
+    {
+        self.entry.connect_search_changed(move |entry| {
+            callback(entry.text().to_string());
+        });
     }
 }
