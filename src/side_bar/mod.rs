@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::gtk;
@@ -310,11 +311,14 @@ fn rebuild_content(
 
 fn sidebar_disclosure_icon(is_expanded: bool) -> gtk::Image {
     let icon_name = if is_expanded {
-        "pan-down-symbolic"
+        "arrow-down-tiny-symbolic"
     } else {
-        "pan-end-symbolic"
+        "arrow-end-tiny-symbolic"
     };
-    let image = gtk::Image::from_icon_name(icon_name);
+    let icon_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("data/icons/hicolor/scalable/actions")
+        .join(format!("{icon_name}.svg"));
+    let image = gtk::Image::from_file(icon_path);
     image.set_pixel_size(16);
     image
 }
