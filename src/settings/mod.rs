@@ -36,23 +36,11 @@ impl SettingsWindow {
         general_page.set_title("Загальне");
         general_page.set_icon_name(Some("preferences-system-symbolic"));
 
-        let general_group = adw::PreferencesGroup::new();
-        general_group.set_title("Quiet Player");
-        general_group.set_description(Some(
-            "Тут будуть розташовані загальні налаштування програвача.",
-        ));
-
-        let placeholder = adw::ActionRow::new();
-        placeholder.set_title("Налаштування поки що не додані");
-        placeholder.set_subtitle("Структуру вікна підготовлено для наступних параметрів програми.");
-        general_group.add(&placeholder);
-        general_page.add(&general_group);
-
         let launch_group = adw::PreferencesGroup::new();
         launch_group.set_title("Запуск");
 
         let launch_fullscreen_row = adw::ActionRow::new();
-        launch_fullscreen_row.set_title("Запускати одразу у повноекранному режимі");
+        launch_fullscreen_row.set_title("Запускати в повноекранному режимі");
         let launch_fullscreen_switch = gtk::Switch::new();
         launch_fullscreen_switch.set_valign(gtk::Align::Center);
         launch_fullscreen_switch.set_active(launch_fullscreen);
@@ -66,13 +54,10 @@ impl SettingsWindow {
 
         let column_width_group = adw::PreferencesGroup::new();
         column_width_group.set_title("Список композицій");
-        column_width_group.set_description(Some("Керування шириною колонок у списку фонотеки."));
 
         let auto_width_row = adw::ActionRow::new();
         auto_width_row.set_title("Автоматична ширина колонок");
-        auto_width_row.set_subtitle(
-            "Рівномірно розподіляти ширину між видимими колонками; ручне перетягування меж вимикається.",
-        );
+
         let auto_width_switch = gtk::Switch::new();
         auto_width_switch.set_valign(gtk::Align::Center);
         auto_width_switch.set_active(auto_column_width_enabled);
@@ -86,15 +71,10 @@ impl SettingsWindow {
 
         let sorting_group = adw::PreferencesGroup::new();
         sorting_group.set_title("Сортування виконавців");
-        sorting_group.set_description(Some(
-            "Артиклі залишаються у назвах, але можуть не враховуватися під час сортування виконавців.",
-        ));
 
         let ignore_articles_row = adw::ActionRow::new();
         ignore_articles_row.set_title("Ігнорувати артиклі \"A\" та \"The\"");
-        ignore_articles_row.set_subtitle(
-            "Не враховувати початкові A та The у виконавцях треків і виконавцях альбомів.",
-        );
+
         let ignore_articles_switch = gtk::Switch::new();
         ignore_articles_switch.set_valign(gtk::Align::Center);
         ignore_articles_switch.set_active(ignore_articles_in_artist_sorting);
@@ -108,9 +88,6 @@ impl SettingsWindow {
 
         let tooltips_group = adw::PreferencesGroup::new();
         tooltips_group.set_title("Підказки");
-        tooltips_group.set_description(Some(
-            "Керування підказками, які з’являються при наведенні курсору.",
-        ));
 
         let tooltips_row = adw::ActionRow::new();
         tooltips_row.set_title("Показувати підказки");

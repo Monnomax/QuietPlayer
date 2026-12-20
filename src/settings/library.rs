@@ -16,7 +16,6 @@ pub(super) fn build_library_page(parent: &adw::PreferencesWindow) -> Preferences
 
     let group = PreferencesGroup::new();
     group.set_title("Джерела");
-    group.set_description(Some("Теки, у яких Quiet Player шукатиме музичні файли."));
 
     let sources = Rc::new(RefCell::new(load_sources()));
 

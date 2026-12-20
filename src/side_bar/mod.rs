@@ -49,12 +49,12 @@ impl SideBar {
         root.set_vexpand(true);
         root.add_css_class("quiet-player-side-bar");
 
-        let title = gtk::Label::new(Some("ФОНОТЕКА"));
+        let title = gtk::Label::new(Some("Фонотека"));
         title.set_xalign(0.0);
         title.set_margin_start(16);
         title.set_margin_end(12);
-        title.set_margin_top(16);
-        title.set_margin_bottom(10);
+        title.set_margin_top(13);
+        title.set_margin_bottom(13);
         title.add_css_class("quiet-player-sidebar-title");
         root.append(&title);
 
