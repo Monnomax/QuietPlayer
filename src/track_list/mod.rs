@@ -35,7 +35,6 @@ pub struct TrackList {
     auto_column_width_enabled: Rc<Cell<bool>>,
     sort_state: Rc<RefCell<SortState>>,
     order_revision: Rc<Cell<u64>>,
-    on_track_activated: Rc<dyn Fn(PathBuf)>,
 }
 
 impl TrackList {
@@ -412,7 +411,6 @@ impl TrackList {
             auto_column_width_enabled,
             sort_state,
             order_revision,
-            on_track_activated,
         }
     }
 

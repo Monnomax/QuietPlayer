@@ -41,7 +41,6 @@ impl SideBar {
     where
         F: Fn(Option<String>, Option<String>) + 'static,
     {
-        register_sidebar_icons();
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_size_request(330, -1);
         root.set_hexpand(false);
@@ -309,20 +308,11 @@ fn rebuild_content(
     }
 }
 
-fn register_sidebar_icons() {
-    let icon_resource_path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/icons/hicolor");
-    let icon_resource_path = icon_resource_path.to_string_lossy().into_owned();
-    let display = gtk::gdk::Display::default()
-        .expect("GTK display має бути доступним під час створення SideBar");
-    gtk::IconTheme::for_display(&display).add_resource_path(&icon_resource_path);
-}
-
 fn sidebar_disclosure_icon(is_expanded: bool) -> gtk::Image {
     let icon_name = if is_expanded {
-        "arrow-down-tiny-symbolic"
+        "pan-down-symbolic"
     } else {
-        "arrow-forward-tiny-symbolic"
+        "pan-end-symbolic"
     };
     let image = gtk::Image::from_icon_name(icon_name);
     image.set_pixel_size(16);

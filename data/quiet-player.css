@@ -274,7 +274,7 @@ window.light .quiet-player-sidebar-title {
 }
 
 button.quiet-player-sidebar-item {
-    min-height: 34px;
+    min-height: 30px;
     padding: 0 10px;
     border-radius: 6px;
     text-align: left;
@@ -294,9 +294,7 @@ window.light button.quiet-player-sidebar-item {
     color: #303038;
 }
 
-window.dark button.quiet-player-sidebar-item:hover {
-    background-color: rgba(255, 255, 255, 0.06);
-}
+
 
 window.light button.quiet-player-sidebar-item:hover {
     background-color: rgba(0, 0, 0, 0.05);
@@ -304,7 +302,7 @@ window.light button.quiet-player-sidebar-item:hover {
 
 window.dark button.quiet-player-sidebar-item-selected {
     background-color: rgba(255, 255, 255, 0.10);
-    color: #ffffff;
+    color: #a0a0a0;
 }
 
 window.light button.quiet-player-sidebar-item-selected {
@@ -314,7 +312,7 @@ window.light button.quiet-player-sidebar-item-selected {
 
 button.quiet-player-sidebar-disclosure {
     min-width: 34px;
-    min-height: 34px;
+    min-height: 30px;
     padding: 0;
     border-radius: 6px;
     font-weight: 400;
@@ -326,7 +324,7 @@ button.quiet-player-sidebar-disclosure image {
 }
 
 .quiet-player-sidebar-artist-row {
-    min-height: 34px;
+    min-height: 30px;
     border-radius: 6px;
 }
 
@@ -354,7 +352,7 @@ window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected
 }
 
 window.dark .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected button {
-    color: #ffffff;
+    color: #a0a0a0;
 }
 
 window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected button {

@@ -500,7 +500,20 @@ fn show_window(
     let move_gesture = gtk::GestureClick::new();
     move_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
     let drag_window = window.downgrade();
+    let track_list_widget_for_drag = track_list.widget().clone();
     move_gesture.connect_pressed(move |gesture, _n_press, x, y| {
+        // A click on a virtualized track row belongs to GtkListView's
+        // GtkMultiSelection. Do not turn it into a window-move gesture.
+        // The old GtkListBox implementation claimed row clicks itself;
+        // GtkListView handles selection natively, so the parent drag gesture
+        // must stay out of the row's event sequence.
+        let mut target = track_list_widget_for_drag.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(widget) = target {
+            if widget.has_css_class("quiet-player-track-row") {
+                return;
+            }
+            target = widget.parent();
+        }
         let Some(drag_window) = drag_window.upgrade() else {
             return;
         };
