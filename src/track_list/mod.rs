@@ -13,6 +13,7 @@ use adw::prelude::*;
 use crate::app_state::SortState;
 use crate::media::library::TrackInfo;
 use column_header::ColumnHeader;
+pub(crate) use columns::compare_artist_names_for_sort;
 use columns::{column_value, load_visible_columns, visible_specs};
 
 #[derive(Clone)]
@@ -34,6 +35,7 @@ pub struct TrackList {
     header_scroll: gtk::ScrolledWindow,
     auto_column_width_enabled: Rc<Cell<bool>>,
     sort_state: Rc<RefCell<SortState>>,
+    ignore_articles_in_artist_sorting: Rc<Cell<bool>>,
     order_revision: Rc<Cell<u64>>,
 }
 
@@ -42,6 +44,7 @@ impl TrackList {
         on_track_activated: F,
         initial_sort_state: SortState,
         initial_auto_column_width: bool,
+        initial_ignore_articles_in_artist_sorting: bool,
         on_sort_state_changed: Rc<dyn Fn(SortState)>,
     ) -> Self
     where
@@ -70,6 +73,8 @@ impl TrackList {
                 .any(|column| column.id == id.as_str())
         });
         let sort_state = Rc::new(RefCell::new(initial_sort_state));
+        let ignore_articles_in_artist_sorting =
+            Rc::new(Cell::new(initial_ignore_articles_in_artist_sorting));
         let order_revision = Rc::new(Cell::new(0_u64));
 
         let visible_track_indices = Rc::new(RefCell::new(Vec::<usize>::new()));
@@ -287,6 +292,7 @@ impl TrackList {
         let string_list_for_sort = string_list.clone();
         let indices_for_sort = Rc::clone(&visible_track_indices);
         let order_revision_for_sort = Rc::clone(&order_revision);
+        let ignore_articles_for_sort = Rc::clone(&ignore_articles_in_artist_sorting);
         let on_sort_state_changed_for_sort = Rc::clone(&on_sort_state_changed);
         let on_sort_changed: Rc<dyn Fn()> = Rc::new(move || {
             let current_sort = sort_state_for_sort.borrow().clone();
@@ -296,7 +302,12 @@ impl TrackList {
 
             let mut current_tracks = tracks_for_sort.borrow_mut();
             current_tracks.sort_by(|left, right| {
-                columns::compare_tracks_for_sort_criteria(left, right, &current_sort)
+                columns::compare_tracks_for_sort_criteria_with_options(
+                    left,
+                    right,
+                    &current_sort,
+                    ignore_articles_for_sort.get(),
+                )
             });
             let tracks_snapshot = current_tracks.clone();
             drop(current_tracks);
@@ -410,6 +421,7 @@ impl TrackList {
             header_scroll,
             auto_column_width_enabled,
             sort_state,
+            ignore_articles_in_artist_sorting,
             order_revision,
         }
     }
@@ -576,13 +588,59 @@ impl TrackList {
         update_playing_rows(&self.realized_rows, path.as_deref());
     }
 
+    pub fn set_ignore_articles_in_artist_sorting(&self, enabled: bool) {
+        if self.ignore_articles_in_artist_sorting.replace(enabled) == enabled {
+            return;
+        }
+
+        // A scan in progress will apply the current preference when its result arrives.
+        if self.scanning.get() {
+            return;
+        }
+
+        let sort_criteria = self.sort_state.borrow().clone();
+        if sort_criteria.is_empty() {
+            return;
+        }
+
+        let mut current_tracks = self.tracks.borrow_mut();
+        current_tracks.sort_by(|left, right| {
+            columns::compare_tracks_for_sort_criteria_with_options(
+                left,
+                right,
+                &sort_criteria,
+                enabled,
+            )
+        });
+        let tracks_snapshot = current_tracks.clone();
+        drop(current_tracks);
+
+        self.order_revision
+            .set(self.order_revision.get().wrapping_add(1));
+        let query = self.search_query.borrow().clone();
+        let filter = self.library_filter.borrow().clone();
+        let visible_count = render_track_rows(
+            &self.string_list,
+            &self.visible_track_indices,
+            &tracks_snapshot,
+            &query,
+            &filter,
+        );
+        self.update_empty_hint(tracks_snapshot.len(), visible_count);
+    }
+
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
         self.scanning.set(false);
         let mut sorted_tracks = tracks.to_vec();
         let sort_criteria = self.sort_state.borrow().clone();
         if !sort_criteria.is_empty() {
             sorted_tracks.sort_by(|left, right| {
-                columns::compare_tracks_for_sort_criteria(left, right, &sort_criteria)
+                columns::compare_tracks_for_sort_criteria_with_options(
+                    left,
+                    right,
+                    &sort_criteria,
+                    self.ignore_articles_in_artist_sorting.get(),
+                )
             });
         }
 

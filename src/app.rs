@@ -386,6 +386,8 @@ fn show_window(
     let main_bar_slot_for_track_list = Rc::clone(&main_bar_slot);
     let initial_sort_state = app_state.borrow().sort_criteria();
     let initial_auto_column_width = app_state.borrow().auto_column_width;
+    let initial_ignore_articles_in_artist_sorting =
+        app_state.borrow().ignore_articles_in_artist_sorting;
     let app_state_for_sort = Rc::clone(&app_state);
     let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
         persist_sort_state(&app_state_for_sort, sort_state);
@@ -406,6 +408,7 @@ fn show_window(
         },
         initial_sort_state,
         initial_auto_column_width,
+        initial_ignore_articles_in_artist_sorting,
         on_sort_state_changed,
     );
     let track_list_for_search = track_list.clone();
@@ -413,12 +416,15 @@ fn show_window(
         track_list_for_search.set_search_query(&query);
     });
 
-    let side_bar = SideBar::new({
-        let track_list = track_list.clone();
-        move |artist, album| {
-            track_list.set_library_filter(artist, album);
-        }
-    });
+    let side_bar = SideBar::new(
+        {
+            let track_list = track_list.clone();
+            move |artist, album| {
+                track_list.set_library_filter(artist, album);
+            }
+        },
+        initial_ignore_articles_in_artist_sorting,
+    );
 
     track_list.set_current_track(controller.current_path().as_deref());
 
@@ -441,6 +447,9 @@ fn show_window(
 
     let track_list_for_settings = track_list.clone();
     let app_state_for_settings = Rc::clone(&app_state);
+    let track_list_for_article_sorting = track_list.clone();
+    let side_bar_for_article_sorting = side_bar.clone();
+    let app_state_for_article_sorting = Rc::clone(&app_state);
     let initial_launch_fullscreen = app_state.borrow().launch_fullscreen;
     let app_state_for_launch_setting = Rc::clone(&app_state);
     let settings_window = SettingsWindow::new(
@@ -453,6 +462,16 @@ fn show_window(
             state.auto_column_width = enabled;
             if let Err(error) = state.save() {
                 eprintln!("Quiet Player: не вдалося зберегти режим автоматичної ширини: {error}");
+            }
+        }),
+        initial_ignore_articles_in_artist_sorting,
+        Rc::new(move |enabled| {
+            track_list_for_article_sorting.set_ignore_articles_in_artist_sorting(enabled);
+            side_bar_for_article_sorting.set_ignore_articles_in_artist_sorting(enabled);
+            let mut state = app_state_for_article_sorting.borrow_mut();
+            state.ignore_articles_in_artist_sorting = enabled;
+            if let Err(error) = state.save() {
+                eprintln!("Quiet Player: не вдалося зберегти режим ігнорування артиклів: {error}");
             }
         }),
         initial_launch_fullscreen,

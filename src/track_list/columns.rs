@@ -665,15 +665,26 @@ fn compare_optional_track_numbers_for_direction(
 
 /// Sort one selected column. Album sorts by release year and keeps tracks
 /// inside an album in ascending playback order. Title sorts by disc/track no.
+#[cfg(test)]
 pub fn compare_tracks_for_sort(
     left: &TrackInfo,
     right: &TrackInfo,
     id: &str,
     ascending: bool,
 ) -> Ordering {
+    compare_tracks_for_sort_with_options(left, right, id, ascending, false)
+}
+
+fn compare_tracks_for_sort_with_options(
+    left: &TrackInfo,
+    right: &TrackInfo,
+    id: &str,
+    ascending: bool,
+    ignore_articles: bool,
+) -> Ordering {
     match id {
         "title" => compare_track_number_key(left, right, ascending),
-        "album" => compare_album_group_key(left, right, ascending)
+        "album" => compare_album_group_key(left, right, ascending, ignore_articles)
             .then_with(|| {
                 left.disc_number
                     .unwrap_or(1)
@@ -682,26 +693,50 @@ pub fn compare_tracks_for_sort(
             .then_with(|| compare_optional_track_numbers(left.track_number, right.track_number))
             .then_with(|| natural_cmp(&left.title, &right.title))
             .then_with(|| left.path.cmp(&right.path)),
+        "artist" | "album_artist" => apply_sort_direction(
+            compare_artist_columns(left, right, id, ignore_articles),
+            ascending,
+        ),
         _ => apply_sort_direction(compare_tracks(left, right, id), ascending),
     }
 }
 
 /// Compare ordered criteria one at a time. Each key resolves only its own
 /// field; this lets Title refine an already-matched Artist and Album group.
+#[cfg(test)]
 pub fn compare_tracks_for_sort_criteria(
     left: &TrackInfo,
     right: &TrackInfo,
     criteria: &[(String, bool)],
 ) -> Ordering {
+    compare_tracks_for_sort_criteria_with_options(left, right, criteria, false)
+}
+
+pub fn compare_tracks_for_sort_criteria_with_options(
+    left: &TrackInfo,
+    right: &TrackInfo,
+    criteria: &[(String, bool)],
+    ignore_articles: bool,
+) -> Ordering {
     if criteria.len() == 1 {
         let (column, ascending) = &criteria[0];
-        return compare_tracks_for_sort(left, right, column, *ascending);
+        return compare_tracks_for_sort_with_options(
+            left,
+            right,
+            column,
+            *ascending,
+            ignore_articles,
+        );
     }
 
     for (column, ascending) in criteria {
         let ordering = match column.as_str() {
-            "album" => compare_album_group_key(left, right, *ascending),
+            "album" => compare_album_group_key(left, right, *ascending, ignore_articles),
             "title" => compare_track_number_key(left, right, *ascending),
+            "artist" | "album_artist" => apply_sort_direction(
+                compare_artist_columns(left, right, column, ignore_articles),
+                *ascending,
+            ),
             _ => apply_sort_direction(compare_tracks(left, right, column), *ascending),
         };
         if ordering != Ordering::Equal {
@@ -712,9 +747,56 @@ pub fn compare_tracks_for_sort_criteria(
     Ordering::Equal
 }
 
+fn compare_artist_columns(
+    left: &TrackInfo,
+    right: &TrackInfo,
+    column: &str,
+    ignore_articles: bool,
+) -> Ordering {
+    compare_artist_names_for_sort(
+        &column_value(left, column),
+        &column_value(right, column),
+        ignore_articles,
+    )
+}
+
+/// Shared artist-name comparator used by both the track table and SideBar.
+pub fn compare_artist_names_for_sort(left: &str, right: &str, ignore_articles: bool) -> Ordering {
+    natural_cmp(
+        artist_sort_value(left, ignore_articles),
+        artist_sort_value(right, ignore_articles),
+    )
+}
+
+fn artist_sort_value(value: &str, ignore_articles: bool) -> &str {
+    if !ignore_articles {
+        return value;
+    }
+
+    let trimmed = value.trim_start();
+    if trimmed
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("the "))
+    {
+        trimmed[4..].trim_start()
+    } else if trimmed
+        .get(..2)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("a "))
+    {
+        trimmed[2..].trim_start()
+    } else {
+        value
+    }
+}
+
 /// Album groups use release year first; undated albums stay last in either
 /// direction. Equal years are resolved alphabetically by Album Artist and title.
-fn compare_album_group_key(left: &TrackInfo, right: &TrackInfo, ascending: bool) -> Ordering {
+fn compare_album_group_key(
+    left: &TrackInfo,
+    right: &TrackInfo,
+    ascending: bool,
+    ignore_articles: bool,
+) -> Ordering {
     let year_order = match (release_year_for_sort(left), release_year_for_sort(right)) {
         (Some(left_year), Some(right_year)) => {
             let ordering = left_year.cmp(&right_year);
@@ -730,7 +812,13 @@ fn compare_album_group_key(left: &TrackInfo, right: &TrackInfo, ascending: bool)
     };
 
     year_order
-        .then_with(|| natural_cmp(album_artist_for_sort(left), album_artist_for_sort(right)))
+        .then_with(|| {
+            compare_artist_names_for_sort(
+                album_artist_for_sort(left),
+                album_artist_for_sort(right),
+                ignore_articles,
+            )
+        })
         .then_with(|| natural_cmp(&left.album, &right.album))
 }
 
@@ -1421,5 +1509,117 @@ mod title_track_number_sort_tests {
 
         let actual: Vec<&str> = tracks.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(actual, vec!["Track 10", "Track 2", "Unnumbered"]);
+    }
+}
+
+#[cfg(test)]
+mod artist_article_sort_tests {
+    use super::{compare_artist_names_for_sort, compare_tracks_for_sort_criteria_with_options};
+    use crate::media::library::TrackInfo;
+    use std::cmp::Ordering;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn track(artist: &str, album_artist: &str, album: &str, genre: &str) -> TrackInfo {
+        let mut metadata = HashMap::new();
+        metadata.insert("album_artist".to_owned(), album_artist.to_owned());
+        metadata.insert("year_date".to_owned(), "1990".to_owned());
+        metadata.insert("genre".to_owned(), genre.to_owned());
+        TrackInfo {
+            path: PathBuf::from(format!("/tmp/{artist}-{album}.flac")),
+            title: "Track".to_owned(),
+            artist: artist.to_owned(),
+            album: album.to_owned(),
+            track_number: Some(1),
+            disc_number: Some(1),
+            metadata,
+            duration: "1:00".to_owned(),
+        }
+    }
+
+    #[test]
+    fn track_artist_sort_ignores_only_leading_a_and_the_when_enabled() {
+        let beatles = track("The Beatles", "The Beatles", "Shared", "Rock");
+        let tribe = track(
+            "A Tribe Called Quest",
+            "A Tribe Called Quest",
+            "Shared",
+            "Rock",
+        );
+        let criteria = vec![("artist".to_owned(), true)];
+
+        assert_eq!(
+            compare_tracks_for_sort_criteria_with_options(&beatles, &tribe, &criteria, false),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_tracks_for_sort_criteria_with_options(&beatles, &tribe, &criteria, true),
+            Ordering::Less
+        );
+    }
+
+    #[test]
+    fn album_artist_column_uses_the_same_article_rule() {
+        let beatles = track("Various", "The Beatles", "Shared", "Rock");
+        let tribe = track("Various", "A Tribe Called Quest", "Shared", "Rock");
+        let criteria = vec![("album_artist".to_owned(), true)];
+
+        assert_eq!(
+            compare_tracks_for_sort_criteria_with_options(&beatles, &tribe, &criteria, true),
+            Ordering::Less
+        );
+    }
+
+    #[test]
+    fn album_sort_applies_article_rule_to_album_artist_tie_breaker() {
+        let beatles = track("Various", "The Beatles", "Same Album", "Rock");
+        let tribe = track("Various", "A Tribe Called Quest", "Same Album", "Rock");
+        let criteria = vec![("album".to_owned(), true)];
+
+        assert_eq!(
+            compare_tracks_for_sort_criteria_with_options(&beatles, &tribe, &criteria, false),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_tracks_for_sort_criteria_with_options(&beatles, &tribe, &criteria, true),
+            Ordering::Less
+        );
+    }
+
+    #[test]
+    fn album_and_other_metadata_columns_are_not_article_normalized() {
+        let left = track("Same Artist", "Same Artist", "The Album", "The Rock");
+        let right = track("Same Artist", "Same Artist", "A Album", "A Rock");
+
+        assert_eq!(
+            compare_tracks_for_sort_criteria_with_options(
+                &left,
+                &right,
+                &[("album".to_owned(), true)],
+                true,
+            ),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_tracks_for_sort_criteria_with_options(
+                &left,
+                &right,
+                &[("genre".to_owned(), true)],
+                true,
+            ),
+            Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn sidebar_artist_comparator_is_case_insensitive_and_requires_a_word_boundary() {
+        assert_eq!(
+            compare_artist_names_for_sort("the Beatles", "A Tribe Called Quest", true),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_artist_names_for_sort("Thelonious Monk", "Beatles", true),
+            Ordering::Greater
+        );
     }
 }

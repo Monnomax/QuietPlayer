@@ -20,6 +20,8 @@ impl SettingsWindow {
         parent: &adw::ApplicationWindow,
         auto_column_width_enabled: bool,
         on_auto_column_width_changed: Rc<dyn Fn(bool)>,
+        ignore_articles_in_artist_sorting: bool,
+        on_ignore_articles_in_artist_sorting_changed: Rc<dyn Fn(bool)>,
         launch_fullscreen: bool,
         on_launch_fullscreen_changed: Rc<dyn Fn(bool)>,
     ) -> Self {
@@ -81,6 +83,28 @@ impl SettingsWindow {
         });
         column_width_group.add(&auto_width_row);
         general_page.add(&column_width_group);
+
+        let sorting_group = adw::PreferencesGroup::new();
+        sorting_group.set_title("Сортування виконавців");
+        sorting_group.set_description(Some(
+            "Артиклі залишаються у назвах, але можуть не враховуватися під час сортування виконавців.",
+        ));
+
+        let ignore_articles_row = adw::ActionRow::new();
+        ignore_articles_row.set_title("Ігнорувати артиклі \"A\" та \"The\"");
+        ignore_articles_row.set_subtitle(
+            "Не враховувати початкові A та The у виконавцях треків і виконавцях альбомів.",
+        );
+        let ignore_articles_switch = gtk::Switch::new();
+        ignore_articles_switch.set_valign(gtk::Align::Center);
+        ignore_articles_switch.set_active(ignore_articles_in_artist_sorting);
+        ignore_articles_row.add_suffix(&ignore_articles_switch);
+        ignore_articles_row.set_activatable_widget(Some(&ignore_articles_switch));
+        ignore_articles_switch.connect_active_notify(move |switch| {
+            on_ignore_articles_in_artist_sorting_changed(switch.is_active());
+        });
+        sorting_group.add(&ignore_articles_row);
+        general_page.add(&sorting_group);
 
         let tooltips_group = adw::PreferencesGroup::new();
         tooltips_group.set_title("Підказки");

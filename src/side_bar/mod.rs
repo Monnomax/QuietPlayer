@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -35,10 +35,11 @@ pub struct SideBar {
     content: gtk::Box,
     state: Rc<RefCell<SidebarState>>,
     on_filter_changed: Rc<dyn Fn(Option<String>, Option<String>)>,
+    ignore_articles_in_artist_sorting: Rc<Cell<bool>>,
 }
 
 impl SideBar {
-    pub fn new<F>(on_filter_changed: F) -> Self
+    pub fn new<F>(on_filter_changed: F, ignore_articles_in_artist_sorting: bool) -> Self
     where
         F: Fn(Option<String>, Option<String>) + 'static,
     {
@@ -80,6 +81,9 @@ impl SideBar {
             content,
             state: Rc::new(RefCell::new(SidebarState::default())),
             on_filter_changed: Rc::new(on_filter_changed),
+            ignore_articles_in_artist_sorting: Rc::new(Cell::new(
+                ignore_articles_in_artist_sorting,
+            )),
         };
         side_bar.rebuild();
         side_bar
@@ -87,6 +91,12 @@ impl SideBar {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    pub fn set_ignore_articles_in_artist_sorting(&self, enabled: bool) {
+        if self.ignore_articles_in_artist_sorting.replace(enabled) != enabled {
+            self.rebuild();
+        }
     }
 
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
@@ -122,7 +132,12 @@ impl SideBar {
     }
 
     fn rebuild(&self) {
-        rebuild_content(&self.content, &self.state, &self.on_filter_changed);
+        rebuild_content(
+            &self.content,
+            &self.state,
+            &self.on_filter_changed,
+            self.ignore_articles_in_artist_sorting.get(),
+        );
     }
 }
 
@@ -170,6 +185,7 @@ fn rebuild_content(
     content: &gtk::Box,
     state: &Rc<RefCell<SidebarState>>,
     on_filter_changed: &Rc<dyn Fn(Option<String>, Option<String>)>,
+    ignore_articles_in_artist_sorting: bool,
 ) {
     while let Some(child) = content.first_child() {
         content.remove(&child);
@@ -184,6 +200,15 @@ fn rebuild_content(
             state.expanded_artists.clone(),
         )
     };
+
+    let mut artist_entries: Vec<_> = artists.into_iter().collect();
+    artist_entries.sort_by(|(_, left), (_, right)| {
+        crate::track_list::compare_artist_names_for_sort(
+            &left.filter_value,
+            &right.filter_value,
+            ignore_articles_in_artist_sorting,
+        )
+    });
 
     let all_button = sidebar_item_button("Усі треки");
     if selected_artist.is_none() {
@@ -200,7 +225,12 @@ fn rebuild_content(
         }
         callback_for_all(None, None);
         if let Some(content) = content_for_all.upgrade() {
-            rebuild_content(&content, &state_for_all, &callback_for_all);
+            rebuild_content(
+                &content,
+                &state_for_all,
+                &callback_for_all,
+                ignore_articles_in_artist_sorting,
+            );
         }
     });
     content.append(&all_button);
@@ -213,7 +243,7 @@ fn rebuild_content(
     heading.add_css_class("quiet-player-sidebar-title");
     content.append(&heading);
 
-    for (artist_key, artist) in artists {
+    for (artist_key, artist) in artist_entries {
         let is_expanded = expanded.contains(&artist_key);
         let artist_is_selected = selected_artist
             .as_deref()
@@ -241,7 +271,12 @@ fn rebuild_content(
             }
             callback_for_artist(Some(filter_artist.clone()), None);
             if let Some(content) = content_for_artist.upgrade() {
-                rebuild_content(&content, &state_for_artist, &callback_for_artist);
+                rebuild_content(
+                    &content,
+                    &state_for_artist,
+                    &callback_for_artist,
+                    ignore_articles_in_artist_sorting,
+                );
             }
         });
         artist_row.append(&artist_button);
@@ -265,7 +300,12 @@ fn rebuild_content(
                 }
             }
             if let Some(content) = content_for_disclosure.upgrade() {
-                rebuild_content(&content, &state_for_disclosure, &callback_for_disclosure);
+                rebuild_content(
+                    &content,
+                    &state_for_disclosure,
+                    &callback_for_disclosure,
+                    ignore_articles_in_artist_sorting,
+                );
             }
         });
         artist_row.append(&disclosure);
@@ -300,7 +340,12 @@ fn rebuild_content(
                     }
                     callback_for_album(Some(filter_artist.clone()), Some(filter_album.clone()));
                     if let Some(content) = content_for_album.upgrade() {
-                        rebuild_content(&content, &state_for_album, &callback_for_album);
+                        rebuild_content(
+                            &content,
+                            &state_for_album,
+                            &callback_for_album,
+                            ignore_articles_in_artist_sorting,
+                        );
                     }
                 });
                 content.append(&album_button);

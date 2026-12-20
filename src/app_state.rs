@@ -21,6 +21,7 @@ pub struct AppState {
     pub right_timecode_remaining: bool,
     pub auto_column_width: bool,
     pub launch_fullscreen: bool,
+    pub ignore_articles_in_artist_sorting: bool,
     pub sort_criteria: SortState,
     // Legacy primary-key fields are kept synchronized for compatibility.
     pub sort_column: Option<String>,
@@ -37,6 +38,7 @@ impl Default for AppState {
             right_timecode_remaining: false,
             auto_column_width: false,
             launch_fullscreen: false,
+            ignore_articles_in_artist_sorting: false,
             sort_criteria: Vec::new(),
             sort_column: None,
             sort_ascending: true,
@@ -90,6 +92,10 @@ impl AppState {
                 == Some("true"),
             auto_column_width: values.get("auto_column_width").copied() == Some("true"),
             launch_fullscreen: values.get("launch_fullscreen").copied() == Some("true"),
+            ignore_articles_in_artist_sorting: values
+                .get("ignore_articles_in_artist_sorting")
+                .copied()
+                == Some("true"),
             sort_criteria: sort_criteria.clone(),
             sort_column: primary_sort.as_ref().map(|(column, _)| column.clone()),
             sort_ascending: primary_sort
@@ -166,11 +172,12 @@ impl AppState {
             .map(encode_path)
             .unwrap_or_else(|| "-".to_owned());
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,
             self.launch_fullscreen,
+            self.ignore_articles_in_artist_sorting,
             self.sort_ascending,
             self.last_position_ms,
         );
