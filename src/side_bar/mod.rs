@@ -44,7 +44,7 @@ impl SideBar {
         F: Fn(Option<String>, Option<String>) + 'static,
     {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.set_size_request(331, -1);
+        root.set_size_request(330, -1);
         root.set_hexpand(false);
         root.set_vexpand(true);
         root.add_css_class("quiet-player-side-bar");

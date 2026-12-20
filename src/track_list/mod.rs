@@ -427,6 +427,20 @@ impl TrackList {
         body.set_measure_overlay(&row_filler, false);
         body.set_clip_overlay(&row_filler, true);
 
+        // Re-evaluate the filler when the viewport is first allocated or resized.
+        // This also prevents a stale overlay from masking a newly expanded list.
+        let row_filler_for_layout = row_filler.clone();
+        let indices_for_layout = Rc::clone(&visible_track_indices);
+        let previous_filler_layout = Rc::new(Cell::new((-1_i32, usize::MAX)));
+        let previous_filler_layout_for_tick = Rc::clone(&previous_filler_layout);
+        body.add_tick_callback(move |body, _frame_clock| {
+            let current_layout = (body.height(), indices_for_layout.borrow().len());
+            if previous_filler_layout_for_tick.replace(current_layout) != current_layout {
+                update_row_filler(&row_filler_for_layout, current_layout.1);
+            }
+            glib::ControlFlow::Continue
+        });
+
         let empty_hint = gtk::Label::new(Some("Сканування фонотеки…"));
         empty_hint.set_halign(gtk::Align::Center);
         empty_hint.set_valign(gtk::Align::Center);
@@ -699,12 +713,40 @@ impl TrackList {
     }
 }
 
+fn row_filler_is_needed(visible_count: usize, viewport_height: i32) -> bool {
+    if visible_count == 0 {
+        return false;
+    }
+
+    // Before the first allocation, keep the existing filler state. The layout
+    // tick below recalculates it as soon as the Overlay receives its real size.
+    if viewport_height <= 0 {
+        return true;
+    }
+
+    let tracks_height = visible_count.saturating_mul(TRACK_ROW_HEIGHT as usize);
+    tracks_height < viewport_height as usize
+}
+
 fn update_row_filler(row_filler: &gtk::Box, visible_count: usize) {
+    let viewport_height = row_filler
+        .parent()
+        .map(|parent| parent.height())
+        .unwrap_or(0);
+
+    if !row_filler_is_needed(visible_count, viewport_height) {
+        // Never leave the overlay above a full or scrollable track list.
+        // Reset the margin too, so a later short filter starts from a clean state.
+        row_filler.set_visible(false);
+        row_filler.set_margin_top(0);
+        return;
+    }
+
     let offset = visible_count
         .saturating_mul(TRACK_ROW_HEIGHT as usize)
         .min(i32::MAX as usize) as i32;
     row_filler.set_margin_top(offset);
-    row_filler.set_visible(visible_count > 0);
+    row_filler.set_visible(true);
 
     // The first real row uses the odd stripe. Continue that exact sequence
     // after the current number of visible tracks.
@@ -721,6 +763,33 @@ fn update_row_filler(row_filler: &gtk::Box, visible_count: usize) {
             "quiet-player-track-row-even"
         });
         index += 1;
+    }
+}
+
+#[cfg(test)]
+mod row_filler_visibility_tests {
+    use super::{row_filler_is_needed, TRACK_ROW_HEIGHT};
+
+    #[test]
+    fn short_filtered_lists_keep_the_stripe_filler() {
+        let viewport_height = 700;
+        for visible_count in [3, 5, 8] {
+            assert!(row_filler_is_needed(visible_count, viewport_height));
+        }
+    }
+
+    #[test]
+    fn full_or_scrollable_lists_hide_the_overlay_filler() {
+        let viewport_height = TRACK_ROW_HEIGHT * 8;
+        assert!(!row_filler_is_needed(8, viewport_height));
+        assert!(!row_filler_is_needed(9, viewport_height));
+        assert!(!row_filler_is_needed(10_000, viewport_height));
+    }
+
+    #[test]
+    fn zero_tracks_hide_the_filler_but_unallocated_viewports_are_deferred() {
+        assert!(!row_filler_is_needed(0, 700));
+        assert!(row_filler_is_needed(3, 0));
     }
 }
 
