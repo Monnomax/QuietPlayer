@@ -235,14 +235,6 @@ fn rebuild_content(
     });
     content.append(&all_button);
 
-    let heading = gtk::Label::new(Some("ВИКОНАВЦІ"));
-    heading.set_xalign(0.0);
-    heading.set_margin_start(8);
-    heading.set_margin_top(12);
-    heading.set_margin_bottom(4);
-    heading.add_css_class("quiet-player-sidebar-title");
-    content.append(&heading);
-
     for (artist_key, artist) in artist_entries {
         let is_expanded = expanded.contains(&artist_key);
         let artist_is_selected = selected_artist
