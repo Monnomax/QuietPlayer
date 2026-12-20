@@ -16,10 +16,14 @@ use column_header::ColumnHeader;
 pub(crate) use columns::compare_artist_names_for_sort;
 use columns::{column_value, load_visible_columns, visible_specs};
 
+const TRACK_ROW_HEIGHT: i32 = 30;
+const ROW_FILLER_CAPACITY: usize = 128;
+
 #[derive(Clone)]
 pub struct TrackList {
     root: gtk::Box,
     list_view: gtk::ListView,
+    row_filler: gtk::Box,
     string_list: gtk::StringList,
     visible_track_indices: Rc<RefCell<Vec<usize>>>,
     realized_rows: Rc<RefCell<Vec<(PathBuf, glib::WeakRef<gtk::Widget>)>>>,
@@ -92,7 +96,7 @@ impl TrackList {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             row.set_hexpand(true);
             row.set_vexpand(false);
-            row.set_size_request(-1, 30);
+            row.set_size_request(-1, TRACK_ROW_HEIGHT);
             row.add_css_class("quiet-player-track-row");
 
             let grid = gtk::Grid::new();
@@ -101,7 +105,7 @@ impl TrackList {
             grid.set_column_spacing(18);
             grid.set_margin_start(18);
             grid.set_margin_end(18);
-            grid.set_size_request(-1, 30);
+            grid.set_size_request(-1, TRACK_ROW_HEIGHT);
             row.append(&grid);
             item.set_child(Some(&row));
         });
@@ -169,7 +173,7 @@ impl TrackList {
                 let width = columns::column_width(column, &widths);
                 label.set_max_width_chars((width / 8).max(1));
                 label.set_overflow(gtk::Overflow::Hidden);
-                label.set_size_request(width, 30);
+                label.set_size_request(width, TRACK_ROW_HEIGHT);
                 crate::tooltips::set_tooltip_text(&label, Some(&value));
                 grid.attach(&label, column_index as i32, 0, 1, 1);
             }
@@ -192,6 +196,30 @@ impl TrackList {
         list_view.set_focusable(true);
         list_view.set_single_click_activate(false);
         list_view.add_css_class("quiet-player-track-list");
+
+        // These non-interactive visual rows extend the table's stripe pattern
+        // without adding placeholder entries to GtkListView's model.
+        let row_filler = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        row_filler.set_hexpand(true);
+        row_filler.set_vexpand(true);
+        row_filler.set_halign(gtk::Align::Fill);
+        row_filler.set_valign(gtk::Align::Fill);
+        row_filler.set_can_target(false);
+        row_filler.set_focusable(false);
+        row_filler.set_visible(false);
+
+        for position in 0..ROW_FILLER_CAPACITY {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            row.set_hexpand(true);
+            row.set_size_request(-1, TRACK_ROW_HEIGHT);
+            row.add_css_class("quiet-player-track-row");
+            row.add_css_class(if position % 2 == 0 {
+                "quiet-player-track-row-odd"
+            } else {
+                "quiet-player-track-row-even"
+            });
+            row_filler.append(&row);
+        }
 
         let tracks_for_activation = Rc::clone(&tracks);
         let indices_for_activation = Rc::clone(&visible_track_indices);
@@ -293,6 +321,7 @@ impl TrackList {
         let indices_for_sort = Rc::clone(&visible_track_indices);
         let order_revision_for_sort = Rc::clone(&order_revision);
         let ignore_articles_for_sort = Rc::clone(&ignore_articles_in_artist_sorting);
+        let row_filler_for_sort = row_filler.clone();
         let on_sort_state_changed_for_sort = Rc::clone(&on_sort_state_changed);
         let on_sort_changed: Rc<dyn Fn()> = Rc::new(move || {
             let current_sort = sort_state_for_sort.borrow().clone();
@@ -315,13 +344,14 @@ impl TrackList {
 
             let current_query = search_query_for_sort.borrow().clone();
             let current_filter = library_filter_for_sort.borrow().clone();
-            render_track_rows(
+            let visible_count = render_track_rows(
                 &string_list_for_sort,
                 &indices_for_sort,
                 &tracks_snapshot,
                 &current_query,
                 &current_filter,
             );
+            update_row_filler(&row_filler_for_sort, visible_count);
         });
 
         let header = ColumnHeader::new(
@@ -393,6 +423,9 @@ impl TrackList {
         body.set_hexpand(true);
         body.set_vexpand(true);
         body.set_child(Some(&scrolled));
+        body.add_overlay(&row_filler);
+        body.set_measure_overlay(&row_filler, false);
+        body.set_clip_overlay(&row_filler, true);
 
         let empty_hint = gtk::Label::new(Some("Сканування фонотеки…"));
         empty_hint.set_halign(gtk::Align::Center);
@@ -406,6 +439,7 @@ impl TrackList {
         Self {
             root,
             list_view,
+            row_filler,
             string_list,
             visible_track_indices,
             realized_rows,
@@ -488,6 +522,7 @@ impl TrackList {
 
     pub fn set_scanning(&self) {
         self.scanning.set(true);
+        update_row_filler(&self.row_filler, 0);
         self.order_revision
             .set(self.order_revision.get().wrapping_add(1));
         self.tracks.borrow_mut().clear();
@@ -525,6 +560,7 @@ impl TrackList {
             &query,
             &current_filter,
         );
+        update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(tracks.len(), visible_count);
     }
 
@@ -551,6 +587,7 @@ impl TrackList {
             &query,
             &filter,
         );
+        update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(tracks.len(), visible_count);
     }
 
@@ -626,6 +663,7 @@ impl TrackList {
             &query,
             &filter,
         );
+        update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(tracks_snapshot.len(), visible_count);
     }
 
@@ -656,7 +694,33 @@ impl TrackList {
             &search_query,
             &library_filter,
         );
+        update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(sorted_tracks.len(), visible_count);
+    }
+}
+
+fn update_row_filler(row_filler: &gtk::Box, visible_count: usize) {
+    let offset = visible_count
+        .saturating_mul(TRACK_ROW_HEIGHT as usize)
+        .min(i32::MAX as usize) as i32;
+    row_filler.set_margin_top(offset);
+    row_filler.set_visible(visible_count > 0);
+
+    // The first real row uses the odd stripe. Continue that exact sequence
+    // after the current number of visible tracks.
+    let mut index = 0usize;
+    let mut child = row_filler.first_child();
+    while let Some(row) = child {
+        child = row.next_sibling();
+        row.remove_css_class("quiet-player-track-row-odd");
+        row.remove_css_class("quiet-player-track-row-even");
+        let is_odd = (visible_count % 2 + index % 2) % 2 == 0;
+        row.add_css_class(if is_odd {
+            "quiet-player-track-row-odd"
+        } else {
+            "quiet-player-track-row-even"
+        });
+        index += 1;
     }
 }
 
@@ -736,7 +800,7 @@ fn update_realized_column_width(list_view: &gtk::ListView, column_index: usize, 
                     .child_at(column_index as i32, 0)
                     .and_then(|cell| cell.downcast::<gtk::Label>().ok())
                 {
-                    label.set_size_request(width, 30);
+                    label.set_size_request(width, TRACK_ROW_HEIGHT);
                     label.set_max_width_chars((width / 8).max(1));
                 }
             }
