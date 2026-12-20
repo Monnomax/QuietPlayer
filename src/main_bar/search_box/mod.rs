@@ -1,3 +1,4 @@
+use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
 
@@ -28,6 +29,52 @@ impl SearchBox {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// Watch GTK's native clear icon directly. GtkSearchEntry implements this icon
+    /// as its final GtkImage child, with a private GestureClick that claims the click.
+    /// A capture-phase legacy controller observes the release before that gesture;
+    /// the idle callback runs after GTK has emptied the entry.
+    pub fn install_clear_button_focus(&self, window: &adw::ApplicationWindow) {
+        let clear_icon = self
+            .entry
+            .last_child()
+            .and_then(|widget| widget.downcast::<gtk::Image>().ok())
+            .filter(|image| image.icon_name().as_deref() == Some("edit-clear-symbolic"));
+
+        let Some(clear_icon) = clear_icon else {
+            eprintln!(
+                "[QUIET_PLAYER] Не знайдено вбудовану кнопку очищення GtkSearchEntry; автоматичне зняття фокуса вимкнено."
+            );
+            return;
+        };
+
+        let controller = gtk::EventControllerLegacy::new();
+        controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+        let entry = self.entry.clone();
+        let window = window.downgrade();
+        controller.connect_event(move |_controller, event| {
+            if event.event_type() == gtk::gdk::EventType::ButtonRelease {
+                let entry = entry.clone();
+                let window = window.clone();
+                glib::idle_add_local_once(move || {
+                    // GTK's own clear-icon handler empties the text later in this
+                    // same event dispatch. The idle callback therefore runs after it.
+                    if !entry.text().is_empty() {
+                        return;
+                    }
+
+                    if let Some(window) = window.upgrade() {
+                        gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+                    }
+                });
+            }
+
+            glib::Propagation::Proceed
+        });
+
+        clear_icon.add_controller(controller);
     }
 
     pub fn connect_search_changed<F>(&self, callback: F)

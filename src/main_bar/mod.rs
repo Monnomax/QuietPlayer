@@ -93,6 +93,8 @@ impl MainBar {
     pub fn install_window_interactions(&self, window: &adw::ApplicationWindow) {
         use std::cell::{Cell, RefCell};
 
+        self.search.install_clear_button_focus(window);
+
         let debug = std::env::var_os("QUIET_PLAYER_GESTURE_DEBUG").is_some();
 
         // quiet-player-clear-search-focus
