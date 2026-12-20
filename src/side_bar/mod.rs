@@ -44,7 +44,7 @@ impl SideBar {
         F: Fn(Option<String>, Option<String>) + 'static,
     {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.set_size_request(330, -1);
+        root.set_size_request(331, -1);
         root.set_hexpand(false);
         root.set_vexpand(true);
         root.add_css_class("quiet-player-side-bar");
@@ -68,11 +68,10 @@ impl SideBar {
         scrolled.set_vexpand(true);
         scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
 
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 3);
-        content.set_margin_start(8);
-        content.set_margin_end(8);
-        content.set_margin_top(10);
-        content.set_margin_bottom(10);
+        // Match TrackList: full-width rows with no gaps or inner list margins.
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.set_hexpand(true);
+        content.set_halign(gtk::Align::Fill);
         scrolled.set_child(Some(&content));
         root.append(&scrolled);
 
@@ -210,10 +209,13 @@ fn rebuild_content(
         )
     });
 
-    let all_button = sidebar_item_button("Усі треки");
+    let mut row_index = 0usize;
+    let all_row = sidebar_row(row_index);
+    row_index += 1;
     if selected_artist.is_none() {
-        all_button.add_css_class("quiet-player-sidebar-item-selected");
+        all_row.add_css_class("quiet-player-sidebar-item-selected");
     }
+    let all_button = sidebar_item_button("Усі треки", 0);
     let state_for_all = Rc::clone(state);
     let content_for_all = content.downgrade();
     let callback_for_all = Rc::clone(on_filter_changed);
@@ -233,7 +235,8 @@ fn rebuild_content(
             );
         }
     });
-    content.append(&all_button);
+    all_row.append(&all_button);
+    content.append(&all_row);
 
     for (artist_key, artist) in artist_entries {
         let is_expanded = expanded.contains(&artist_key);
@@ -242,14 +245,14 @@ fn rebuild_content(
             .is_some_and(|value| value.eq_ignore_ascii_case(&artist.filter_value))
             && selected_album.is_none();
 
-        let artist_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        artist_row.set_hexpand(true);
+        let artist_row = sidebar_row(row_index);
+        row_index += 1;
         artist_row.add_css_class("quiet-player-sidebar-artist-row");
         if artist_is_selected {
             artist_row.add_css_class("quiet-player-sidebar-item-selected");
         }
 
-        let artist_button = sidebar_item_button(&artist.display_name);
+        let artist_button = sidebar_item_button(&artist.display_name, 0);
         artist_button.set_hexpand(true);
         let filter_artist = artist.filter_value.clone();
         let state_for_artist = Rc::clone(state);
@@ -312,12 +315,14 @@ fn rebuild_content(
                         .as_deref()
                         .is_some_and(|value| value.eq_ignore_ascii_case(&album.filter_value));
 
-                let album_button = sidebar_item_button(&album.display_name);
-                album_button.set_margin_start(18);
-                album_button.add_css_class("quiet-player-sidebar-album");
+                let album_row = sidebar_row(row_index);
+                row_index += 1;
                 if album_is_selected {
-                    album_button.add_css_class("quiet-player-sidebar-item-selected");
+                    album_row.add_css_class("quiet-player-sidebar-item-selected");
                 }
+
+                let album_button = sidebar_item_button(&album.display_name, 18);
+                album_button.add_css_class("quiet-player-sidebar-album");
 
                 let filter_artist = artist.filter_value.clone();
                 let filter_album = album.filter_value;
@@ -340,10 +345,26 @@ fn rebuild_content(
                         );
                     }
                 });
-                content.append(&album_button);
+                album_row.append(&album_button);
+                content.append(&album_row);
             }
         }
     }
+}
+
+fn sidebar_row(position: usize) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    row.set_hexpand(true);
+    row.set_halign(gtk::Align::Fill);
+    row.set_vexpand(false);
+    row.set_size_request(-1, 30);
+    row.add_css_class("quiet-player-sidebar-row");
+    row.add_css_class(if position % 2 == 0 {
+        "quiet-player-sidebar-row-odd"
+    } else {
+        "quiet-player-sidebar-row-even"
+    });
+    row
 }
 
 fn sidebar_disclosure_icon(is_expanded: bool) -> gtk::Image {
@@ -360,10 +381,11 @@ fn sidebar_disclosure_icon(is_expanded: bool) -> gtk::Image {
     image
 }
 
-fn sidebar_item_button(label: &str) -> gtk::Button {
+fn sidebar_item_button(label: &str, indent: i32) -> gtk::Button {
     let text = gtk::Label::new(Some(label));
     text.set_xalign(0.0);
     text.set_hexpand(true);
+    text.set_margin_start(indent);
     text.set_single_line_mode(true);
     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
 

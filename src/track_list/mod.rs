@@ -16,7 +16,7 @@ use column_header::ColumnHeader;
 pub(crate) use columns::compare_artist_names_for_sort;
 use columns::{column_value, load_visible_columns, visible_specs};
 
-const TRACK_ROW_HEIGHT: i32 = 30;
+const TRACK_ROW_HEIGHT: i32 = 34;
 const ROW_FILLER_CAPACITY: usize = 128;
 
 #[derive(Clone)]
