@@ -22,6 +22,7 @@ pub struct AppState {
     pub auto_column_width: bool,
     pub launch_fullscreen: bool,
     pub ignore_articles_in_artist_sorting: bool,
+    pub alphabet_search_enabled: bool,
     pub sort_criteria: SortState,
     // Legacy primary-key fields are kept synchronized for compatibility.
     pub sort_column: Option<String>,
@@ -39,6 +40,7 @@ impl Default for AppState {
             auto_column_width: false,
             launch_fullscreen: false,
             ignore_articles_in_artist_sorting: false,
+            alphabet_search_enabled: true,
             sort_criteria: Vec::new(),
             sort_column: None,
             sort_ascending: true,
@@ -96,6 +98,11 @@ impl AppState {
                 .get("ignore_articles_in_artist_sorting")
                 .copied()
                 == Some("true"),
+            alphabet_search_enabled: values
+                .get("alphabet_search_enabled")
+                .copied()
+                .map(|value| value == "true")
+                .unwrap_or(true),
             sort_criteria: sort_criteria.clone(),
             sort_column: primary_sort.as_ref().map(|(column, _)| column.clone()),
             sort_ascending: primary_sort
@@ -172,11 +179,12 @@ impl AppState {
             .map(encode_path)
             .unwrap_or_else(|| "-".to_owned());
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,
             self.launch_fullscreen,
+            self.alphabet_search_enabled,
             self.ignore_articles_in_artist_sorting,
             self.sort_ascending,
             self.last_position_ms,

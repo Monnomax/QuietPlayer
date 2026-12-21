@@ -353,6 +353,69 @@ window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected
     color: #252529;
 }
 
+/* --------------------------- AlphabetSearch ------------------------- */
+
+.quiet-player-alphabet-search {
+    padding: 5px 5px;
+    margin: 0;
+}
+
+button.quiet-player-alphabet-search-button,
+button.quiet-player-alphabet-search-button-selected {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+}
+
+window.dark .quiet-player-alphabet-search {
+    background-color: #1a1a1a;
+}
+
+window.light .quiet-player-alphabet-search {
+    background-color: #eeeeef;
+}
+
+.quiet-player-alphabet-search flowboxchild {
+    padding: 0;
+}
+
+button.quiet-player-alphabet-search-button {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    border-radius: 5px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+window.dark button.quiet-player-alphabet-search-button {
+    color: #a0a0a0;
+    background-color: transparent;
+}
+
+window.light button.quiet-player-alphabet-search-button {
+    color: #55555c;
+    background-color: transparent;
+}
+
+window.dark button.quiet-player-alphabet-search-button:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+window.light button.quiet-player-alphabet-search-button:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+window.dark button.quiet-player-alphabet-search-button-selected {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.16);
+}
+
+window.light button.quiet-player-alphabet-search-button-selected {
+    color: #252529;
+    background-color: rgba(80, 60, 130, 0.16);
+}
+
 /* ----------------------------- TrackList ---------------------------- */
 
 window.dark .quiet-player-column-header-row {
@@ -532,3 +595,4 @@ window.dark .quiet-player-sidebar-row.quiet-player-sidebar-item-selected button 
 window.light .quiet-player-sidebar-row.quiet-player-sidebar-item-selected button {
     color: #252529;
 }
+

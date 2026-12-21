@@ -388,6 +388,7 @@ fn show_window(
     let initial_auto_column_width = app_state.borrow().auto_column_width;
     let initial_ignore_articles_in_artist_sorting =
         app_state.borrow().ignore_articles_in_artist_sorting;
+    let initial_alphabet_search_enabled = app_state.borrow().alphabet_search_enabled;
     let app_state_for_sort = Rc::clone(&app_state);
     let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
         persist_sort_state(&app_state_for_sort, sort_state);
@@ -424,7 +425,11 @@ fn show_window(
             }
         },
         initial_ignore_articles_in_artist_sorting,
+        initial_alphabet_search_enabled,
     );
+
+    // quiet-player-alphabet-search-initial-title-visibility
+    side_bar.set_alphabet_search_enabled(initial_alphabet_search_enabled);
 
     track_list.set_current_track(controller.current_path().as_deref());
 
@@ -450,6 +455,8 @@ fn show_window(
     let track_list_for_article_sorting = track_list.clone();
     let side_bar_for_article_sorting = side_bar.clone();
     let app_state_for_article_sorting = Rc::clone(&app_state);
+    let side_bar_for_alphabet_search = side_bar.clone();
+    let app_state_for_alphabet_search = Rc::clone(&app_state);
     let initial_launch_fullscreen = app_state.borrow().launch_fullscreen;
     let app_state_for_launch_setting = Rc::clone(&app_state);
     let settings_window = SettingsWindow::new(
@@ -472,6 +479,15 @@ fn show_window(
             state.ignore_articles_in_artist_sorting = enabled;
             if let Err(error) = state.save() {
                 eprintln!("Quiet Player: не вдалося зберегти режим ігнорування артиклів: {error}");
+            }
+        }),
+        initial_alphabet_search_enabled,
+        Rc::new(move |enabled| {
+            side_bar_for_alphabet_search.set_alphabet_search_enabled(enabled);
+            let mut state = app_state_for_alphabet_search.borrow_mut();
+            state.alphabet_search_enabled = enabled;
+            if let Err(error) = state.save() {
+                eprintln!("Quiet Player: не вдалося зберегти видимість AlphabetSearch: {error}");
             }
         }),
         initial_launch_fullscreen,

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -13,6 +13,7 @@ struct SidebarState {
     artists: BTreeMap<String, ArtistGroup>,
     selected_artist: Option<String>,
     selected_album: Option<String>,
+    selected_initial: Option<String>,
     expanded_artists: HashSet<String>,
 }
 
@@ -33,13 +34,19 @@ struct ArtistGroup {
 pub struct SideBar {
     root: gtk::Box,
     content: gtk::Box,
+    alphabet_search: gtk::FlowBox,
+    alphabet_search_enabled: Rc<Cell<bool>>,
     state: Rc<RefCell<SidebarState>>,
     on_filter_changed: Rc<dyn Fn(Option<String>, Option<String>)>,
     ignore_articles_in_artist_sorting: Rc<Cell<bool>>,
 }
 
 impl SideBar {
-    pub fn new<F>(on_filter_changed: F, ignore_articles_in_artist_sorting: bool) -> Self
+    pub fn new<F>(
+        on_filter_changed: F,
+        ignore_articles_in_artist_sorting: bool,
+        alphabet_search_enabled: bool,
+    ) -> Self
     where
         F: Fn(Option<String>, Option<String>) + 'static,
     {
@@ -57,6 +64,18 @@ impl SideBar {
         title.set_margin_bottom(13);
         title.add_css_class("quiet-player-sidebar-title");
         root.append(&title);
+
+        let alphabet_search = gtk::FlowBox::new();
+        alphabet_search.set_selection_mode(gtk::SelectionMode::None);
+        alphabet_search.set_homogeneous(true);
+        alphabet_search.set_min_children_per_line(1);
+        alphabet_search.set_max_children_per_line(12);
+        alphabet_search.set_row_spacing(0);
+        alphabet_search.set_column_spacing(0);
+        alphabet_search.set_hexpand(true);
+        alphabet_search.set_halign(gtk::Align::Fill);
+        alphabet_search.add_css_class("quiet-player-alphabet-search");
+        root.append(&alphabet_search);
 
         let separator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         separator.set_size_request(-1, 1);
@@ -78,6 +97,8 @@ impl SideBar {
         let side_bar = Self {
             root,
             content,
+            alphabet_search,
+            alphabet_search_enabled: Rc::new(Cell::new(alphabet_search_enabled)),
             state: Rc::new(RefCell::new(SidebarState::default())),
             on_filter_changed: Rc::new(on_filter_changed),
             ignore_articles_in_artist_sorting: Rc::new(Cell::new(
@@ -98,11 +119,40 @@ impl SideBar {
         }
     }
 
+    pub fn set_alphabet_search_enabled(&self, enabled: bool) {
+        // quiet-player-alphabet-search-hide-title
+        let mut child = self.root.first_child();
+        while let Some(widget) = child {
+            let next = widget.next_sibling();
+            if widget.has_css_class("quiet-player-sidebar-title") {
+                widget.set_visible(!enabled);
+                break;
+            }
+            child = next;
+        }
+
+        if self.alphabet_search_enabled.replace(enabled) != enabled {
+            if !enabled {
+                self.state.borrow_mut().selected_initial = None;
+            }
+            self.rebuild();
+        }
+    }
+
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
         let artists = build_artist_groups(tracks);
         let reset_filter = {
             let mut state = self.state.borrow_mut();
             state.artists = artists;
+
+            if state.selected_initial.as_deref().is_some_and(|selected| {
+                !state
+                    .artists
+                    .values()
+                    .any(|artist| artist_initial(&artist.display_name).as_deref() == Some(selected))
+            }) {
+                state.selected_initial = None;
+            }
 
             let selection_exists = match state.selected_artist.as_deref() {
                 Some(artist) => state
@@ -131,6 +181,14 @@ impl SideBar {
     }
 
     fn rebuild(&self) {
+        rebuild_alphabet_search(
+            &self.alphabet_search,
+            &self.content,
+            &self.state,
+            &self.on_filter_changed,
+            self.ignore_articles_in_artist_sorting.get(),
+            self.alphabet_search_enabled.get(),
+        );
         rebuild_content(
             &self.content,
             &self.state,
@@ -190,12 +248,13 @@ fn rebuild_content(
         content.remove(&child);
     }
 
-    let (artists, selected_artist, selected_album, expanded) = {
+    let (artists, selected_artist, selected_album, selected_initial, expanded) = {
         let state = state.borrow();
         (
             state.artists.clone(),
             state.selected_artist.clone(),
             state.selected_album.clone(),
+            state.selected_initial.clone(),
             state.expanded_artists.clone(),
         )
     };
@@ -208,6 +267,11 @@ fn rebuild_content(
             ignore_articles_in_artist_sorting,
         )
     });
+    if let Some(selected_initial) = selected_initial.as_deref() {
+        artist_entries.retain(|(_, artist)| {
+            artist_initial(&artist.display_name).as_deref() == Some(selected_initial)
+        });
+    }
 
     let mut row_index = 0usize;
     let all_row = sidebar_row(row_index);
@@ -401,6 +465,93 @@ fn sidebar_item_button(label: &str, indent: i32) -> gtk::Button {
     button
 }
 
+fn artist_initial(name: &str) -> Option<String> {
+    name.trim()
+        .chars()
+        .find(|character| character.is_alphanumeric())
+        .map(|character| character.to_uppercase().collect())
+}
+
+fn available_artist_initials(artists: &BTreeMap<String, ArtistGroup>) -> Vec<String> {
+    artists
+        .values()
+        .filter_map(|artist| artist_initial(&artist.display_name))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn rebuild_alphabet_search(
+    alphabet_search: &gtk::FlowBox,
+    content: &gtk::Box,
+    state: &Rc<RefCell<SidebarState>>,
+    on_filter_changed: &Rc<dyn Fn(Option<String>, Option<String>)>,
+    ignore_articles_in_artist_sorting: bool,
+    enabled: bool,
+) {
+    while let Some(child) = alphabet_search.first_child() {
+        alphabet_search.remove(&child);
+    }
+
+    let (artists, selected_initial) = {
+        let state = state.borrow();
+        (state.artists.clone(), state.selected_initial.clone())
+    };
+    let initials = available_artist_initials(&artists);
+    alphabet_search.set_visible(enabled && !initials.is_empty());
+    if !enabled {
+        return;
+    }
+
+    for initial in initials {
+        let button = gtk::Button::with_label(&initial);
+        button.set_has_frame(false);
+        button.set_focusable(false);
+        button.add_css_class("flat");
+        button.add_css_class("quiet-player-alphabet-search-button");
+        if selected_initial.as_deref() == Some(initial.as_str()) {
+            button.add_css_class("quiet-player-alphabet-search-button-selected");
+        }
+
+        let state_for_button = Rc::clone(state);
+        let content_for_button = content.downgrade();
+        let alphabet_search_for_button = alphabet_search.downgrade();
+        let callback_for_button = Rc::clone(on_filter_changed);
+        let initial_for_button = initial.clone();
+        button.connect_clicked(move |_| {
+            {
+                let mut state = state_for_button.borrow_mut();
+                if state.selected_initial.as_deref() == Some(initial_for_button.as_str()) {
+                    state.selected_initial = None;
+                } else {
+                    state.selected_initial = Some(initial_for_button.clone());
+                }
+            }
+
+            if let (Some(content), Some(alphabet_search)) = (
+                content_for_button.upgrade(),
+                alphabet_search_for_button.upgrade(),
+            ) {
+                rebuild_content(
+                    &content,
+                    &state_for_button,
+                    &callback_for_button,
+                    ignore_articles_in_artist_sorting,
+                );
+                rebuild_alphabet_search(
+                    &alphabet_search,
+                    &content,
+                    &state_for_button,
+                    &callback_for_button,
+                    ignore_articles_in_artist_sorting,
+                    enabled,
+                );
+            }
+        });
+        alphabet_search.append(&button);
+    }
+}
+
 fn track_artist(track: &TrackInfo) -> &str {
     track
         .metadata
@@ -408,4 +559,27 @@ fn track_artist(track: &TrackInfo) -> &str {
         .map(String::as_str)
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(track.artist.as_str())
+}
+
+#[cfg(test)]
+mod alphabet_search_tests {
+    use super::artist_initial;
+
+    #[test]
+    fn initials_are_case_insensitive_and_trimmed() {
+        assert_eq!(artist_initial("  justice"), Some("J".to_owned()));
+        assert_eq!(artist_initial("Metallica"), Some("M".to_owned()));
+    }
+
+    #[test]
+    fn initials_support_cyrillic_and_digits() {
+        assert_eq!(artist_initial("їжак"), Some("Ї".to_owned()));
+        assert_eq!(artist_initial("  42nd Street"), Some("4".to_owned()));
+    }
+
+    #[test]
+    fn punctuation_before_a_name_is_skipped() {
+        assert_eq!(artist_initial("...Jewel"), Some("J".to_owned()));
+        assert_eq!(artist_initial("---"), None);
+    }
 }

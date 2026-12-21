@@ -22,6 +22,8 @@ impl SettingsWindow {
         on_auto_column_width_changed: Rc<dyn Fn(bool)>,
         ignore_articles_in_artist_sorting: bool,
         on_ignore_articles_in_artist_sorting_changed: Rc<dyn Fn(bool)>,
+        alphabet_search_enabled: bool,
+        on_alphabet_search_changed: Rc<dyn Fn(bool)>,
         launch_fullscreen: bool,
         on_launch_fullscreen_changed: Rc<dyn Fn(bool)>,
     ) -> Self {
@@ -85,6 +87,22 @@ impl SettingsWindow {
         });
         sorting_group.add(&ignore_articles_row);
         general_page.add(&sorting_group);
+
+        let sidebar_group = adw::PreferencesGroup::new();
+        sidebar_group.set_title("Бічна панель");
+
+        let alphabet_search_row = adw::ActionRow::new();
+        alphabet_search_row.set_title("Показувати AlphabetSearch");
+        let alphabet_search_switch = gtk::Switch::new();
+        alphabet_search_switch.set_valign(gtk::Align::Center);
+        alphabet_search_switch.set_active(alphabet_search_enabled);
+        alphabet_search_row.add_suffix(&alphabet_search_switch);
+        alphabet_search_row.set_activatable_widget(Some(&alphabet_search_switch));
+        alphabet_search_switch.connect_active_notify(move |switch| {
+            on_alphabet_search_changed(switch.is_active());
+        });
+        sidebar_group.add(&alphabet_search_row);
+        general_page.add(&sidebar_group);
 
         let tooltips_group = adw::PreferencesGroup::new();
         tooltips_group.set_title("Підказки");
