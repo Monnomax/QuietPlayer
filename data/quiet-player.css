@@ -266,7 +266,7 @@ window.light .quiet-player-side-bar {
 }
 
 window.dark .quiet-player-sidebar-title {
-    color: #a0a0a0;
+    color: #969696;
 }
 
 window.light .quiet-player-sidebar-title {
@@ -287,7 +287,7 @@ button.quiet-player-sidebar-item label {
 }
 
 window.dark button.quiet-player-sidebar-item {
-    color: #b7b7bd;
+    color: #969696;
 }
 
 window.light button.quiet-player-sidebar-item {
@@ -296,7 +296,7 @@ window.light button.quiet-player-sidebar-item {
 
 window.dark button.quiet-player-sidebar-item-selected {
     background-color: rgba(255, 255, 255, 0.10);
-    color: #a0a0a0;
+    color: #969696;
 }
 
 window.light button.quiet-player-sidebar-item-selected {
@@ -356,7 +356,7 @@ window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected
 /* --------------------------- AlphabetSearch ------------------------- */
 
 .quiet-player-alphabet-search {
-    padding: 10px 5px;
+    padding: 12px 6px;
     margin: 0;
 }
 
@@ -368,45 +368,47 @@ window.light .quiet-player-alphabet-search {
     background-color: #eeeeef;
 }
 
-.quiet-player-alphabet-search flowboxchild {
+/* FlowBox wrappers stay transparent; there are no themed button surfaces. */
+.quiet-player-alphabet-search flowboxchild,
+.quiet-player-alphabet-search flowboxchild:hover,
+.quiet-player-alphabet-search flowboxchild:selected,
+.quiet-player-alphabet-search flowboxchild:focus {
     padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
 }
 
-button.quiet-player-alphabet-search-button {
-    width: 25px;
-    height: 25px;
+label.quiet-player-alphabet-search-letter {
+    min-width: 20px;
+    min-height: 20px;
     padding: 0;
-    border-radius: 5px;
     font-size: 10px;
-    font-weight: 900;
+    font-weight: 600;
 }
 
-window.dark button.quiet-player-alphabet-search-button {
+window.dark label.quiet-player-alphabet-search-letter {
+    color: #969696;
+}
+
+window.light label.quiet-player-alphabet-search-letter {
     color: #505050;
-    background-color: transparent;
 }
 
-window.light button.quiet-player-alphabet-search-button {
-    color: #55555c;
-    background-color: transparent;
+/* Hover and selected states affect only the glyph, never its cell background. */
+window.dark label.quiet-player-alphabet-search-letter-hovered,
+window.dark label.quiet-player-alphabet-search-letter-selected {
+    color: rgba(255, 102, 0, 0.5);
+    font-size: 13px;
 }
 
-window.dark button.quiet-player-alphabet-search-button:hover {
-    background-color: rgba(255, 255, 255, 0.08);
-}
-
-window.light button.quiet-player-alphabet-search-button:hover {
-    background-color: rgba(0, 0, 0, 0.06);
-}
-
-window.dark button.quiet-player-alphabet-search-button-selected {
-    color: #ffffff;
-    background-color: rgba(255, 255, 255, 0.16);
-}
-
-window.light button.quiet-player-alphabet-search-button-selected {
-    color: #252529;
-    background-color: rgba(80, 60, 130, 0.16);
+window.light label.quiet-player-alphabet-search-letter-hovered,
+window.light label.quiet-player-alphabet-search-letter-selected {
+    color: rgba(255, 102, 0, 0.5);
+    font-size: 13px;
 }
 
 /* ----------------------------- TrackList ---------------------------- */
@@ -426,7 +428,7 @@ window.light .quiet-player-column-header-row {
 
 window.dark .quiet-player-column-header label,
 window.dark .quiet-player-column-header .quiet-player-column-sort-icon {
-    color: #a0a0a0;
+    color: #969696;
 }
 
 window.light .quiet-player-column-header label,
@@ -482,7 +484,7 @@ window.light .quiet-player-track-row-even {
 }
 
 window.dark .quiet-player-track-row label {
-    color: #a0a0a0;
+    color: #969696;
 }
 
 window.light .quiet-player-track-row label {

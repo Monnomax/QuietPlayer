@@ -515,51 +515,73 @@ fn rebuild_alphabet_search(
     }
 
     for initial in initials {
-        let button = gtk::Button::with_label(&initial);
-        button.set_has_frame(false);
-        button.set_focusable(false);
-        button.add_css_class("flat");
-        button.add_css_class("quiet-player-alphabet-search-button");
+        // Use a plain Label instead of GtkButton so GTK cannot draw its
+        // theme-provided square hover/pressed background.
+        let letter = gtk::Label::new(Some(&initial));
+        letter.set_halign(gtk::Align::Center);
+        letter.set_valign(gtk::Align::Center);
+        letter.set_size_request(20, 20);
+        letter.set_can_target(true);
+        letter.set_focusable(false);
+        letter.add_css_class("quiet-player-alphabet-search-letter");
         if selected_initial.as_deref() == Some(initial.as_str()) {
-            button.add_css_class("quiet-player-alphabet-search-button-selected");
+            letter.add_css_class("quiet-player-alphabet-search-letter-selected");
         }
 
-        let state_for_button = Rc::clone(state);
-        let content_for_button = content.downgrade();
-        let alphabet_search_for_button = alphabet_search.downgrade();
-        let callback_for_button = Rc::clone(on_filter_changed);
-        let initial_for_button = initial.clone();
-        button.connect_clicked(move |_| {
+        let motion = gtk::EventControllerMotion::new();
+        let letter_for_enter = letter.downgrade();
+        motion.connect_enter(move |_, _, _| {
+            if let Some(letter) = letter_for_enter.upgrade() {
+                letter.add_css_class("quiet-player-alphabet-search-letter-hovered");
+            }
+        });
+        let letter_for_leave = letter.downgrade();
+        motion.connect_leave(move |_| {
+            if let Some(letter) = letter_for_leave.upgrade() {
+                letter.remove_css_class("quiet-player-alphabet-search-letter-hovered");
+            }
+        });
+        letter.add_controller(motion);
+
+        let click = gtk::GestureClick::new();
+        click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        let state_for_letter = Rc::clone(state);
+        let content_for_letter = content.downgrade();
+        let alphabet_search_for_letter = alphabet_search.downgrade();
+        let callback_for_letter = Rc::clone(on_filter_changed);
+        let initial_for_letter = initial.clone();
+        click.connect_released(move |_, _, _, _| {
             {
-                let mut state = state_for_button.borrow_mut();
-                if state.selected_initial.as_deref() == Some(initial_for_button.as_str()) {
+                let mut state = state_for_letter.borrow_mut();
+                if state.selected_initial.as_deref() == Some(initial_for_letter.as_str()) {
                     state.selected_initial = None;
                 } else {
-                    state.selected_initial = Some(initial_for_button.clone());
+                    state.selected_initial = Some(initial_for_letter.clone());
                 }
             }
 
             if let (Some(content), Some(alphabet_search)) = (
-                content_for_button.upgrade(),
-                alphabet_search_for_button.upgrade(),
+                content_for_letter.upgrade(),
+                alphabet_search_for_letter.upgrade(),
             ) {
                 rebuild_content(
                     &content,
-                    &state_for_button,
-                    &callback_for_button,
+                    &state_for_letter,
+                    &callback_for_letter,
                     ignore_articles_in_artist_sorting,
                 );
                 rebuild_alphabet_search(
                     &alphabet_search,
                     &content,
-                    &state_for_button,
-                    &callback_for_button,
+                    &state_for_letter,
+                    &callback_for_letter,
                     ignore_articles_in_artist_sorting,
                     enabled,
                 );
             }
         });
-        alphabet_search.append(&button);
+        letter.add_controller(click);
+        alphabet_search.append(&letter);
     }
 }
 
