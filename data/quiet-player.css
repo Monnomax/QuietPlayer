@@ -356,15 +356,8 @@ window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected
 /* --------------------------- AlphabetSearch ------------------------- */
 
 .quiet-player-alphabet-search {
-    padding: 5px 5px;
+    padding: 10px 5px;
     margin: 0;
-}
-
-button.quiet-player-alphabet-search-button,
-button.quiet-player-alphabet-search-button-selected {
-    min-width: 28px;
-    min-height: 28px;
-    padding: 0;
 }
 
 window.dark .quiet-player-alphabet-search {
@@ -380,16 +373,16 @@ window.light .quiet-player-alphabet-search {
 }
 
 button.quiet-player-alphabet-search-button {
-    min-width: 20px;
-    min-height: 20px;
+    width: 25px;
+    height: 25px;
     padding: 0;
     border-radius: 5px;
     font-size: 10px;
-    font-weight: 600;
+    font-weight: 900;
 }
 
 window.dark button.quiet-player-alphabet-search-button {
-    color: #a0a0a0;
+    color: #505050;
     background-color: transparent;
 }
 

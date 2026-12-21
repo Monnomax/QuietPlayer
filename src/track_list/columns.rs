@@ -768,7 +768,7 @@ pub fn compare_artist_names_for_sort(left: &str, right: &str, ignore_articles: b
     )
 }
 
-fn artist_sort_value(value: &str, ignore_articles: bool) -> &str {
+pub(crate) fn artist_sort_value(value: &str, ignore_articles: bool) -> &str {
     if !ignore_articles {
         return value;
     }
@@ -787,6 +787,15 @@ fn artist_sort_value(value: &str, ignore_articles: bool) -> &str {
     } else {
         value
     }
+}
+
+/// Return the initial used by artist sorting, including optional article removal.
+pub(crate) fn artist_initial_for_sort(value: &str, ignore_articles: bool) -> Option<String> {
+    artist_sort_value(value, ignore_articles)
+        .trim()
+        .chars()
+        .find(|character| character.is_alphanumeric())
+        .map(|character| character.to_uppercase().collect())
 }
 
 /// Album groups use release year first; undated albums stay last in either

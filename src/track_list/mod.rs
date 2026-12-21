@@ -13,7 +13,7 @@ use adw::prelude::*;
 use crate::app_state::SortState;
 use crate::media::library::TrackInfo;
 use column_header::ColumnHeader;
-pub(crate) use columns::compare_artist_names_for_sort;
+pub(crate) use columns::{artist_initial_for_sort, compare_artist_names_for_sort};
 use columns::{column_value, load_visible_columns, visible_specs};
 
 const TRACK_ROW_HEIGHT: i32 = 34;

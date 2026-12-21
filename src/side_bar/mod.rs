@@ -69,7 +69,7 @@ impl SideBar {
         alphabet_search.set_selection_mode(gtk::SelectionMode::None);
         alphabet_search.set_homogeneous(true);
         alphabet_search.set_min_children_per_line(1);
-        alphabet_search.set_max_children_per_line(12);
+        alphabet_search.set_max_children_per_line(15);
         alphabet_search.set_row_spacing(0);
         alphabet_search.set_column_spacing(0);
         alphabet_search.set_hexpand(true);
@@ -115,6 +115,15 @@ impl SideBar {
 
     pub fn set_ignore_articles_in_artist_sorting(&self, enabled: bool) {
         if self.ignore_articles_in_artist_sorting.replace(enabled) != enabled {
+            let mut state = self.state.borrow_mut();
+            if state.selected_initial.as_deref().is_some_and(|selected| {
+                !state.artists.values().any(|artist| {
+                    artist_initial(&artist.display_name, enabled).as_deref() == Some(selected)
+                })
+            }) {
+                state.selected_initial = None;
+            }
+            drop(state);
             self.rebuild();
         }
     }
@@ -141,15 +150,16 @@ impl SideBar {
 
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
         let artists = build_artist_groups(tracks);
+        let ignore_articles = self.ignore_articles_in_artist_sorting.get();
         let reset_filter = {
             let mut state = self.state.borrow_mut();
             state.artists = artists;
 
             if state.selected_initial.as_deref().is_some_and(|selected| {
-                !state
-                    .artists
-                    .values()
-                    .any(|artist| artist_initial(&artist.display_name).as_deref() == Some(selected))
+                !state.artists.values().any(|artist| {
+                    artist_initial(&artist.display_name, ignore_articles).as_deref()
+                        == Some(selected)
+                })
             }) {
                 state.selected_initial = None;
             }
@@ -269,7 +279,8 @@ fn rebuild_content(
     });
     if let Some(selected_initial) = selected_initial.as_deref() {
         artist_entries.retain(|(_, artist)| {
-            artist_initial(&artist.display_name).as_deref() == Some(selected_initial)
+            artist_initial(&artist.display_name, ignore_articles_in_artist_sorting).as_deref()
+                == Some(selected_initial)
         });
     }
 
@@ -465,17 +476,17 @@ fn sidebar_item_button(label: &str, indent: i32) -> gtk::Button {
     button
 }
 
-fn artist_initial(name: &str) -> Option<String> {
-    name.trim()
-        .chars()
-        .find(|character| character.is_alphanumeric())
-        .map(|character| character.to_uppercase().collect())
+fn artist_initial(name: &str, ignore_articles: bool) -> Option<String> {
+    crate::track_list::artist_initial_for_sort(name, ignore_articles)
 }
 
-fn available_artist_initials(artists: &BTreeMap<String, ArtistGroup>) -> Vec<String> {
+fn available_artist_initials(
+    artists: &BTreeMap<String, ArtistGroup>,
+    ignore_articles: bool,
+) -> Vec<String> {
     artists
         .values()
-        .filter_map(|artist| artist_initial(&artist.display_name))
+        .filter_map(|artist| artist_initial(&artist.display_name, ignore_articles))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -497,7 +508,7 @@ fn rebuild_alphabet_search(
         let state = state.borrow();
         (state.artists.clone(), state.selected_initial.clone())
     };
-    let initials = available_artist_initials(&artists);
+    let initials = available_artist_initials(&artists, ignore_articles_in_artist_sorting);
     alphabet_search.set_visible(enabled && !initials.is_empty());
     if !enabled {
         return;
@@ -567,19 +578,41 @@ mod alphabet_search_tests {
 
     #[test]
     fn initials_are_case_insensitive_and_trimmed() {
-        assert_eq!(artist_initial("  justice"), Some("J".to_owned()));
-        assert_eq!(artist_initial("Metallica"), Some("M".to_owned()));
+        assert_eq!(artist_initial("  justice", false), Some("J".to_owned()));
+        assert_eq!(artist_initial("Metallica", false), Some("M".to_owned()));
     }
 
     #[test]
     fn initials_support_cyrillic_and_digits() {
-        assert_eq!(artist_initial("їжак"), Some("Ї".to_owned()));
-        assert_eq!(artist_initial("  42nd Street"), Some("4".to_owned()));
+        assert_eq!(artist_initial("їжак", false), Some("Ї".to_owned()));
+        assert_eq!(artist_initial("  42nd Street", false), Some("4".to_owned()));
     }
 
     #[test]
     fn punctuation_before_a_name_is_skipped() {
-        assert_eq!(artist_initial("...Jewel"), Some("J".to_owned()));
-        assert_eq!(artist_initial("---"), None);
+        assert_eq!(artist_initial("...Jewel", false), Some("J".to_owned()));
+        assert_eq!(artist_initial("---", false), None);
+    }
+
+    #[test]
+    fn enabled_article_ignoring_uses_the_same_initial_as_sorting() {
+        assert_eq!(artist_initial("The Beatles", true), Some("B".to_owned()));
+        assert_eq!(
+            artist_initial("A Tribe Called Quest", true),
+            Some("T".to_owned())
+        );
+        assert_eq!(
+            artist_initial("  the Rolling Stones", true),
+            Some("R".to_owned())
+        );
+    }
+
+    #[test]
+    fn disabled_article_ignoring_keeps_the_original_initial() {
+        assert_eq!(artist_initial("The Beatles", false), Some("T".to_owned()));
+        assert_eq!(
+            artist_initial("A Tribe Called Quest", false),
+            Some("A".to_owned())
+        );
     }
 }
