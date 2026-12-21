@@ -275,7 +275,7 @@ window.light .quiet-player-sidebar-title {
 
 button.quiet-player-sidebar-item {
     min-height: 34px;
-    padding: 0 20px;
+    padding: 0 12px;
     border-radius: 10px;
     text-align: left;
     font-weight: 400;
@@ -399,6 +399,10 @@ window.light .quiet-player-column-resize-handle:hover {
 .quiet-player-track-list > row {
     padding: 0;
     margin: 0;
+}
+
+.quiet-player-track-row-grid {
+    margin: 0 12px;
 }
 
 .quiet-player-track-row {

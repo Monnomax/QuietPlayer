@@ -103,8 +103,7 @@ impl TrackList {
             grid.set_hexpand(true);
             grid.set_vexpand(false);
             grid.set_column_spacing(18);
-            grid.set_margin_start(18);
-            grid.set_margin_end(18);
+            grid.add_css_class("quiet-player-track-row-grid");
             grid.set_size_request(-1, TRACK_ROW_HEIGHT);
             row.append(&grid);
             item.set_child(Some(&row));
