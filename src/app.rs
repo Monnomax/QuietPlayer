@@ -441,7 +441,18 @@ fn show_window(
     side_bar.widget().set_size_request(301, -1);
     side_bar.widget().set_hexpand(false);
     side_bar.widget().set_vexpand(true);
-    library_content.append(side_bar.widget());
+
+    // GtkRevealer animates the sidebar's horizontal allocation. The TrackList
+    // remains the expanding sibling, so it receives the released width.
+    let side_bar_revealer = gtk::Revealer::new();
+    side_bar_revealer.set_transition_type(gtk::RevealerTransitionType::SlideRight);
+    side_bar_revealer.set_transition_duration(300);
+    side_bar_revealer.set_hexpand(false);
+    side_bar_revealer.set_vexpand(true);
+    side_bar_revealer.set_child(Some(side_bar.widget()));
+    side_bar_revealer.set_reveal_child(true);
+    library_content.append(&side_bar_revealer);
+
     track_list.widget().set_hexpand(true);
     track_list.widget().set_vexpand(true);
     library_content.append(track_list.widget());
@@ -549,6 +560,59 @@ fn show_window(
     );
 
     let tool_bar = ToolBar::new();
+
+    // Sidebar control sits at the far left; the spacer keeps the other
+    // toolbar controls grouped at the right edge.
+    let sidebar_hide_icon_file = gio::File::for_path(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/icons/hicolor/scalable/actions/sidebar-hide-symbolic.svg"),
+    );
+    let sidebar_show_icon_file = gio::File::for_path(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/icons/hicolor/scalable/actions/sidebar-show-symbolic.svg"),
+    );
+    let sidebar_hide_icon = gtk::IconPaintable::for_file(&sidebar_hide_icon_file, 16, 1);
+    let sidebar_show_icon = gtk::IconPaintable::for_file(&sidebar_show_icon_file, 16, 1);
+    let sidebar_toggle_image = gtk::Image::from_paintable(Some(&sidebar_hide_icon));
+    sidebar_toggle_image.set_pixel_size(16);
+    sidebar_toggle_image.add_css_class("quiet-player-settings-icon");
+
+    let sidebar_toggle_button = gtk::Button::builder()
+        .child(&sidebar_toggle_image)
+        .has_frame(false)
+        .focusable(false)
+        .build();
+    crate::tooltips::set_tooltip_text(&sidebar_toggle_button, Some("Приховати бічну панель"));
+    sidebar_toggle_button.add_css_class("flat");
+    sidebar_toggle_button.add_css_class("quiet-player-settings-button");
+    sidebar_toggle_button.set_valign(gtk::Align::Center);
+    sidebar_toggle_button.set_margin_start(8);
+    sidebar_toggle_button.set_margin_end(4);
+
+    let side_bar_revealer_for_button = side_bar_revealer.clone();
+    let side_bar_for_button = side_bar.clone();
+    let sidebar_toggle_image_for_button = sidebar_toggle_image.clone();
+    let sidebar_hide_icon_for_button = sidebar_hide_icon.clone();
+    let sidebar_show_icon_for_button = sidebar_show_icon.clone();
+    sidebar_toggle_button.connect_clicked(move |button| {
+        let show_sidebar = !side_bar_revealer_for_button.reveals_child();
+        if !show_sidebar {
+            // Hiding the sidebar also removes its artist/album filter so the
+            // TrackList immediately returns to the complete library.
+            side_bar_for_button.clear_library_selection();
+        }
+
+        side_bar_revealer_for_button.set_reveal_child(show_sidebar);
+        if show_sidebar {
+            sidebar_toggle_image_for_button.set_paintable(Some(&sidebar_hide_icon_for_button));
+            crate::tooltips::set_tooltip_text(button, Some("Приховати бічну панель"));
+        } else {
+            sidebar_toggle_image_for_button.set_paintable(Some(&sidebar_show_icon_for_button));
+            crate::tooltips::set_tooltip_text(button, Some("Показати бічну панель"));
+        }
+    });
+    tool_bar.panel().append(&sidebar_toggle_button);
+
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     tool_bar.panel().append(&spacer);
