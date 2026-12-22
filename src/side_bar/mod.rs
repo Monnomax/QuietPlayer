@@ -161,23 +161,6 @@ impl SideBar {
         }
     }
 
-    /// Clears the artist/album filter when the sidebar is hidden.
-    /// The selected alphabet initial is intentionally preserved.
-    pub fn clear_library_selection(&self) {
-        let had_selection = {
-            let mut state = self.state.borrow_mut();
-            let had_selection = state.selected_artist.is_some() || state.selected_album.is_some();
-            state.selected_artist = None;
-            state.selected_album = None;
-            had_selection
-        };
-
-        if had_selection {
-            self.rebuild();
-        }
-        (self.on_filter_changed)(None, None);
-    }
-
     /// Captures the complete navigation context at the moment a track is activated.
     pub fn capture_navigation_state(&self) -> NavigationState {
         let state = self.state.borrow();

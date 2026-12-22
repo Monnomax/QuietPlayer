@@ -84,6 +84,10 @@ impl MainBar {
         self.search.connect_search_changed(callback);
     }
 
+    pub fn set_search_query(&self, query: &str) {
+        self.search.set_text(query);
+    }
+
     pub fn connect_title_clicked<F>(&self, callback: F)
     where
         F: Fn() -> String + 'static,

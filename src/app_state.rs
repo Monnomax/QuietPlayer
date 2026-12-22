@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -31,6 +31,19 @@ pub struct AppState {
     pub sort_ascending: bool,
     pub last_track: Option<PathBuf>,
     pub last_position_ms: u64,
+    // quiet-player-persist-library-view-v1
+    pub sidebar_visible: bool,
+    pub library_view_saved: bool,
+    pub sidebar_selected_artist: Option<String>,
+    pub sidebar_selected_album: Option<String>,
+    pub sidebar_selected_initial: Option<String>,
+    pub sidebar_expanded_artists: HashSet<String>,
+    pub sidebar_scroll_value: f64,
+    pub track_search_query: String,
+    pub track_filter_artist: Option<String>,
+    pub track_filter_album: Option<String>,
+    pub track_vertical_scroll: f64,
+    pub track_horizontal_scroll: f64,
 }
 
 impl Default for AppState {
@@ -50,6 +63,18 @@ impl Default for AppState {
             sort_ascending: true,
             last_track: None,
             last_position_ms: 0,
+            sidebar_visible: true,
+            library_view_saved: false,
+            sidebar_selected_artist: None,
+            sidebar_selected_album: None,
+            sidebar_selected_initial: None,
+            sidebar_expanded_artists: HashSet::new(),
+            sidebar_scroll_value: 0.0,
+            track_search_query: String::new(),
+            track_filter_artist: None,
+            track_filter_album: None,
+            track_vertical_scroll: 0.0,
+            track_horizontal_scroll: 0.0,
         }
     }
 }
@@ -122,6 +147,40 @@ impl AppState {
                 .get("last_position_ms")
                 .and_then(|value| value.parse::<u64>().ok())
                 .unwrap_or(0),
+            sidebar_visible: values
+                .get("sidebar_visible")
+                .map(|value| *value == "true")
+                .unwrap_or(true),
+            library_view_saved: values.get("library_view_saved").copied() == Some("true"),
+            sidebar_selected_artist: decode_optional_text(
+                values.get("sidebar_selected_artist_hex").copied(),
+            ),
+            sidebar_selected_album: decode_optional_text(
+                values.get("sidebar_selected_album_hex").copied(),
+            ),
+            sidebar_selected_initial: decode_optional_text(
+                values.get("sidebar_selected_initial_hex").copied(),
+            ),
+            sidebar_expanded_artists: decode_string_set(
+                values.get("sidebar_expanded_artists_hex").copied(),
+            ),
+            sidebar_scroll_value: parse_nonnegative_f64(
+                values.get("sidebar_scroll_value").copied(),
+            ),
+            track_search_query: values
+                .get("track_search_query_hex")
+                .and_then(|value| decode_text(value))
+                .unwrap_or_default(),
+            track_filter_artist: decode_optional_text(
+                values.get("track_filter_artist_hex").copied(),
+            ),
+            track_filter_album: decode_optional_text(values.get("track_filter_album_hex").copied()),
+            track_vertical_scroll: parse_nonnegative_f64(
+                values.get("track_vertical_scroll").copied(),
+            ),
+            track_horizontal_scroll: parse_nonnegative_f64(
+                values.get("track_horizontal_scroll").copied(),
+            ),
         }
     }
 
@@ -184,6 +243,22 @@ impl AppState {
             .as_deref()
             .map(encode_path)
             .unwrap_or_else(|| "-".to_owned());
+        let sidebar_selected_artist_hex =
+            encode_optional_text(self.sidebar_selected_artist.as_deref());
+        let sidebar_selected_album_hex =
+            encode_optional_text(self.sidebar_selected_album.as_deref());
+        let sidebar_selected_initial_hex =
+            encode_optional_text(self.sidebar_selected_initial.as_deref());
+        let sidebar_expanded_artists_hex = encode_string_set(&self.sidebar_expanded_artists);
+        let track_search_query_hex = encode_text(&self.track_search_query);
+        let track_filter_artist_hex = encode_optional_text(self.track_filter_artist.as_deref());
+        let track_filter_album_hex = encode_optional_text(self.track_filter_album.as_deref());
+        let sidebar_scroll_value =
+            format!("{:.2}", sanitize_scroll_value(self.sidebar_scroll_value));
+        let track_vertical_scroll =
+            format!("{:.2}", sanitize_scroll_value(self.track_vertical_scroll));
+        let track_horizontal_scroll =
+            format!("{:.2}", sanitize_scroll_value(self.track_horizontal_scroll));
         let equalizer_gains_db = self
             .equalizer_gains_db
             .iter()
@@ -191,7 +266,7 @@ impl AppState {
             .collect::<Vec<_>>()
             .join(",");
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,
@@ -202,6 +277,8 @@ impl AppState {
             self.ignore_articles_in_artist_sorting,
             self.sort_ascending,
             self.last_position_ms,
+            self.sidebar_visible,
+            self.library_view_saved,
         );
 
         let temporary = path.with_extension("ini.tmp");
@@ -304,6 +381,96 @@ fn decode_path(encoded: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
+fn encode_text(value: &str) -> String {
+    value
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn decode_text(encoded: &str) -> Option<String> {
+    if encoded.len() % 2 != 0 || !encoded.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    let bytes = encoded
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn encode_optional_text(value: Option<&str>) -> String {
+    value.map(encode_text).unwrap_or_else(|| "-".to_owned())
+}
+
+fn decode_optional_text(value: Option<&str>) -> Option<String> {
+    let value = value?;
+    if value == "-" {
+        None
+    } else {
+        decode_text(value)
+    }
+}
+
+fn encode_string_set(values: &HashSet<String>) -> String {
+    if values.is_empty() {
+        return "-".to_owned();
+    }
+
+    let mut values: Vec<_> = values.iter().collect();
+    values.sort();
+    values
+        .into_iter()
+        .map(|value| {
+            if value.is_empty() {
+                "~".to_owned()
+            } else {
+                encode_text(value)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn decode_string_set(value: Option<&str>) -> HashSet<String> {
+    let Some(value) = value.filter(|value| *value != "-") else {
+        return HashSet::new();
+    };
+
+    value
+        .split(',')
+        .filter_map(|item| {
+            if item == "~" {
+                Some(String::new())
+            } else {
+                decode_text(item)
+            }
+        })
+        .collect()
+}
+
+fn parse_nonnegative_f64(value: Option<&str>) -> f64 {
+    value
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0)
+}
+
+fn sanitize_scroll_value(value: f64) -> f64 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 fn state_file() -> PathBuf {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -365,6 +532,39 @@ mod multi_sort_state_tests {
             super::parse_equalizer_gains(Some("-20,0,0,0,0,0,0,0,0,20")),
             [-12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12.0]
         );
+    }
+
+    #[test]
+    fn library_view_text_encoding_round_trips_unicode_and_empty_strings() {
+        let value = "Пошук — The Beatles";
+        assert_eq!(
+            super::decode_text(&super::encode_text(value)),
+            Some(value.to_owned())
+        );
+        assert_eq!(super::decode_text(""), Some(String::new()));
+        assert_eq!(super::decode_optional_text(Some("-")), None);
+        assert_eq!(super::decode_optional_text(Some("")), Some(String::new()));
+    }
+
+    #[test]
+    fn expanded_artist_set_round_trips_and_preserves_unknown_artist_key() {
+        use std::collections::HashSet;
+        let values = HashSet::from([
+            String::new(),
+            "Metallica".to_owned(),
+            "The Beatles".to_owned(),
+        ]);
+        let encoded = super::encode_string_set(&values);
+        assert_eq!(super::decode_string_set(Some(&encoded)), values);
+        assert!(super::decode_string_set(Some("-")).is_empty());
+    }
+
+    #[test]
+    fn scroll_parser_rejects_invalid_and_negative_values() {
+        assert_eq!(super::parse_nonnegative_f64(Some("123.5")), 123.5);
+        assert_eq!(super::parse_nonnegative_f64(Some("-2")), 0.0);
+        assert_eq!(super::parse_nonnegative_f64(Some("NaN")), 0.0);
+        assert_eq!(super::parse_nonnegative_f64(None), 0.0);
     }
 
     #[test]

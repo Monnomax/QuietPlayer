@@ -81,6 +81,12 @@ impl SearchBox {
         self.entry.downgrade()
     }
 
+    pub fn set_text(&self, text: &str) {
+        if self.entry.text().as_str() != text {
+            self.entry.set_text(text);
+        }
+    }
+
     pub fn connect_search_changed<F>(&self, callback: F)
     where
         F: Fn(String) + 'static,

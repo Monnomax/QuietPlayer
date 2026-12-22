@@ -548,6 +548,20 @@ impl TrackList {
         self.sort_state.borrow().clone()
     }
 
+    // quiet-player-persist-library-view-v1
+    pub fn capture_view_state(&self) -> ViewState {
+        ViewState {
+            search_query: self.search_query.borrow().clone(),
+            library_filter: self.library_filter.borrow().clone(),
+            vertical_scroll: self.vertical_adjustment.value(),
+            horizontal_scroll: self.horizontal_adjustment.value(),
+        }
+    }
+
+    pub fn is_scanning(&self) -> bool {
+        self.scanning.get()
+    }
+
     /// Revision of the currently displayed playback order.
     pub fn order_revision(&self) -> u64 {
         self.order_revision.get()

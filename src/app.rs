@@ -173,9 +173,12 @@ fn persist_app_state(
     controller: &PlaybackController,
     main_bar: &MainBar,
     track_list: &TrackList,
+    side_bar: &SideBar,
+    side_bar_revealer: &gtk::Revealer,
 ) {
     let snapshot = controller.snapshot();
-    app_state.borrow_mut().capture(
+    let mut state = app_state.borrow_mut();
+    state.capture(
         snapshot.shuffle_enabled,
         snapshot.repeat_mode,
         main_bar.remaining_mode(),
@@ -183,6 +186,27 @@ fn persist_app_state(
         controller.current_path(),
         snapshot.position,
     );
+    state.sidebar_visible = side_bar_revealer.reveals_child();
+
+    // Do not overwrite the previously saved library context with empty widgets
+    // while the initial scan or a requested rescan is still in progress.
+    if !track_list.is_scanning() {
+        let navigation = side_bar.capture_navigation_state();
+        let view = track_list.capture_view_state();
+        state.sidebar_selected_artist = navigation.selected_artist;
+        state.sidebar_selected_album = navigation.selected_album;
+        state.sidebar_selected_initial = navigation.selected_initial;
+        state.sidebar_expanded_artists = navigation.expanded_artists;
+        state.sidebar_scroll_value = navigation.scroll_value;
+        state.track_search_query = view.search_query;
+        state.track_filter_artist = view.library_filter.0;
+        state.track_filter_album = view.library_filter.1;
+        state.track_vertical_scroll = view.vertical_scroll;
+        state.track_horizontal_scroll = view.horizontal_scroll;
+        state.library_view_saved = true;
+    }
+    drop(state);
+
     if let Err(error) = app_state.borrow().save() {
         eprintln!("Quiet Player: не вдалося зберегти стан програми: {error}");
     }
@@ -397,6 +421,7 @@ fn show_window(
     let initial_ignore_articles_in_artist_sorting =
         app_state.borrow().ignore_articles_in_artist_sorting;
     let initial_alphabet_search_enabled = app_state.borrow().alphabet_search_enabled;
+    let initial_sidebar_visible = app_state.borrow().sidebar_visible;
     let app_state_for_sort = Rc::clone(&app_state);
     let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
         persist_sort_state(&app_state_for_sort, sort_state);
@@ -495,7 +520,7 @@ fn show_window(
     side_bar_revealer.set_hexpand(false);
     side_bar_revealer.set_vexpand(true);
     side_bar_revealer.set_child(Some(side_bar.widget()));
-    side_bar_revealer.set_reveal_child(true);
+    side_bar_revealer.set_reveal_child(initial_sidebar_visible);
     library_content.append(&side_bar_revealer);
 
     track_list.widget().set_hexpand(true);
@@ -503,6 +528,30 @@ fn show_window(
     library_content.append(track_list.widget());
     root.append(&library_content);
     track_list.set_scanning();
+    // quiet-player-persist-library-view-v1
+    // Restore the saved navigation only after the initial library scan has populated both views.
+    let pending_library_view_restore = Rc::new(RefCell::new({
+        let state = app_state.borrow();
+        state.library_view_saved.then(|| PlaybackLibraryContext {
+            side_bar: SideBarNavigationState {
+                selected_artist: state.sidebar_selected_artist.clone(),
+                selected_album: state.sidebar_selected_album.clone(),
+                selected_initial: state.sidebar_selected_initial.clone(),
+                expanded_artists: state.sidebar_expanded_artists.clone(),
+                scroll_value: state.sidebar_scroll_value,
+            },
+            track_list: TrackListViewState {
+                search_query: state.track_search_query.clone(),
+                library_filter: (
+                    state.track_filter_artist.clone(),
+                    state.track_filter_album.clone(),
+                ),
+                vertical_scroll: state.track_vertical_scroll,
+                horizontal_scroll: state.track_horizontal_scroll,
+            },
+        })
+    }));
+
     let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
     let scan_progress = Arc::new(Mutex::new(ScanProgress::default()));
     // None means the initial scan or a requested rescan has not finished yet.
@@ -618,7 +667,12 @@ fn show_window(
     );
     let sidebar_hide_icon = gtk::IconPaintable::for_file(&sidebar_hide_icon_file, 16, 1);
     let sidebar_show_icon = gtk::IconPaintable::for_file(&sidebar_show_icon_file, 16, 1);
-    let sidebar_toggle_image = gtk::Image::from_paintable(Some(&sidebar_hide_icon));
+    let initial_sidebar_icon = if initial_sidebar_visible {
+        &sidebar_hide_icon
+    } else {
+        &sidebar_show_icon
+    };
+    let sidebar_toggle_image = gtk::Image::from_paintable(Some(initial_sidebar_icon));
     sidebar_toggle_image.set_pixel_size(16);
     sidebar_toggle_image.add_css_class("quiet-player-settings-icon");
 
@@ -627,7 +681,14 @@ fn show_window(
         .has_frame(false)
         .focusable(false)
         .build();
-    crate::tooltips::set_tooltip_text(&sidebar_toggle_button, Some("Приховати бічну панель"));
+    crate::tooltips::set_tooltip_text(
+        &sidebar_toggle_button,
+        Some(if initial_sidebar_visible {
+            "Приховати бічну панель"
+        } else {
+            "Показати бічну панель"
+        }),
+    );
     sidebar_toggle_button.add_css_class("flat");
     sidebar_toggle_button.add_css_class("quiet-player-settings-button");
     sidebar_toggle_button.set_valign(gtk::Align::Center);
@@ -635,18 +696,13 @@ fn show_window(
     sidebar_toggle_button.set_margin_end(4);
 
     let side_bar_revealer_for_button = side_bar_revealer.clone();
-    let side_bar_for_button = side_bar.clone();
     let sidebar_toggle_image_for_button = sidebar_toggle_image.clone();
     let sidebar_hide_icon_for_button = sidebar_hide_icon.clone();
     let sidebar_show_icon_for_button = sidebar_show_icon.clone();
+    // quiet-player-sidebar-hide-preserves-library-filter-v1
+    // Hiding the sidebar changes only its visibility; keep the active library filter.
     sidebar_toggle_button.connect_clicked(move |button| {
         let show_sidebar = !side_bar_revealer_for_button.reveals_child();
-        if !show_sidebar {
-            // Hiding the sidebar also removes its artist/album filter so the
-            // TrackList immediately returns to the complete library.
-            side_bar_for_button.clear_library_selection();
-        }
-
         side_bar_revealer_for_button.set_reveal_child(show_sidebar);
         if show_sidebar {
             sidebar_toggle_image_for_button.set_paintable(Some(&sidebar_hide_icon_for_button));
@@ -752,6 +808,8 @@ fn show_window(
     let weak_window_for_scan = window.downgrade();
     let track_list_for_scan = track_list.clone();
     let side_bar_for_scan = side_bar.clone();
+    let main_bar_for_scan = main_bar.clone();
+    let pending_library_view_restore_for_scan = Rc::clone(&pending_library_view_restore);
     let app_state_for_scan = Rc::clone(&app_state);
     let pending_tracks_for_scan = Arc::clone(&pending_tracks);
     let scan_progress_for_scan = Arc::clone(&scan_progress);
@@ -795,6 +853,12 @@ fn show_window(
                     Arc::clone(&scan_progress_for_scan),
                 );
             } else {
+                if let Some(context) = pending_library_view_restore_for_scan.borrow_mut().take() {
+                    side_bar_for_scan.restore_navigation_state(&context.side_bar);
+                    track_list_for_scan.restore_view_state(&context.track_list);
+                    main_bar_for_scan.set_search_query(&context.track_list.search_query);
+                }
+
                 let current_path = controller_for_scan.current_path();
                 let snapshot = controller_for_scan.snapshot();
                 let mut queue = playback_queue_for_scan.borrow_mut();
@@ -891,6 +955,8 @@ fn show_window(
     let controller_for_state_timer = Rc::clone(&controller);
     let main_bar_for_state_timer = main_bar.clone();
     let track_list_for_state_timer = track_list.clone();
+    let side_bar_for_state_timer = side_bar.clone();
+    let side_bar_revealer_for_state_timer = side_bar_revealer.clone();
     glib::timeout_add_local(Duration::from_secs(1), move || {
         if weak_window_for_state.upgrade().is_none() {
             return glib::ControlFlow::Break;
@@ -900,6 +966,8 @@ fn show_window(
             &controller_for_state_timer,
             &main_bar_for_state_timer,
             &track_list_for_state_timer,
+            &side_bar_for_state_timer,
+            &side_bar_revealer_for_state_timer,
         );
         glib::ControlFlow::Continue
     });
@@ -909,12 +977,16 @@ fn show_window(
     let controller_for_close = Rc::clone(&controller);
     let main_bar_for_close = main_bar.clone();
     let track_list_for_close = track_list.clone();
+    let side_bar_for_close = side_bar.clone();
+    let side_bar_revealer_for_close = side_bar_revealer.clone();
     window.connect_close_request(move |_| {
         persist_app_state(
             &app_state_for_close,
             &controller_for_close,
             &main_bar_for_close,
             &track_list_for_close,
+            &side_bar_for_close,
+            &side_bar_revealer_for_close,
         );
         bar_slot_for_close.borrow_mut().take();
         glib::Propagation::Proceed
