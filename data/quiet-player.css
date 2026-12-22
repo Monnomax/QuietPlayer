@@ -657,11 +657,11 @@ window.dark .quiet-player-equalizer-scale trough {
 }
 
 window.light .quiet-player-equalizer-scale trough {
-    background-color: #d4d4d9;
+    background-color: #c8c8c8;
 }
 
 .quiet-player-equalizer-scale highlight {
-    background-color: #8b73c5;
+    background-color: #969696;
 }
 
 .quiet-player-equalizer-scale slider {
@@ -670,15 +670,15 @@ window.light .quiet-player-equalizer-scale trough {
     border-radius: 50%;
 }
 
-window.dark .quiet-player-equalizer-scale slider {
+/*window.dark .quiet-player-equalizer-scale slider {
     background-color: #d7d0e8;
     border: 1px solid #8b73c5;
-}
+}*/
 
-window.light .quiet-player-equalizer-scale slider {
+/*window.light .quiet-player-equalizer-scale slider {
     background-color: #ffffff;
     border: 1px solid #7960b6;
-}
+}*/
 
 .quiet-player-equalizer-range-hint {
     font-size: 10px;
@@ -686,4 +686,13 @@ window.light .quiet-player-equalizer-scale slider {
 
 .quiet-player-equalizer-preset-dropdown {
     min-width: 175px;
+}
+
+/* Колір усієї поверхні вікна еквалайзера. Його можна змінювати тут. */
+window.dark.quiet-player-equalizer-window {
+    background-color: #1a1a1a;
+}
+
+window.light.quiet-player-equalizer-window {
+    background-color: #f5f5f6;
 }

@@ -290,6 +290,7 @@ impl EqualizerWindow {
         on_gains_changed: Rc<dyn Fn([f32; 10])>,
     ) -> Self {
         let window = adw::Window::new();
+        window.add_css_class("quiet-player-equalizer-window");
         window.set_title(Some("Еквалайзер"));
         window.set_transient_for(Some(parent));
         window.set_destroy_with_parent(true);
