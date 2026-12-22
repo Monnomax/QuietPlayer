@@ -4,15 +4,12 @@
    height="16"
    version="1.1"
    id="svg2"
-   sodipodi:docname="view-left-pane-1symbolic.svg"
+   sodipodi:docname="sidebar-hide-symbolic.svg"
    inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
    xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg"
-   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-   xmlns:cc="http://creativecommons.org/ns#"
-   xmlns:dc="http://purl.org/dc/elements/1.1/">
+   xmlns:svg="http://www.w3.org/2000/svg">
   <defs
      id="defs2" />
   <sodipodi:namedview
@@ -36,26 +33,28 @@
   <title
      id="title1">Gnome Symbolic Icon Theme</title>
   <g
-     transform="translate(100 72.989)"
+     transform="matrix(1.1428571,0,0,1.142858,113.14317,82.286913)"
      id="g2">
     <g
-       transform="rotate(90 -82 -75.001)"
+       transform="rotate(90,-82,-75.001)"
        fill="#363636"
        id="g1">
+      <rect
+         x="-78"
+         y="-63"
+         width="12"
+         height="1"
+         color="#000000"
+         color-rendering="auto"
+         image-rendering="auto"
+         shape-rendering="auto"
+         solid-color="#000000"
+         style="isolation:auto;mix-blend-mode:normal;paint-order:normal"
+         id="rect1" />
       <path
          transform="translate(-80,-72.989)"
          d="m 3,0.98828 c -1.108,0 -2,0.892 -2,2 v 10 c 0,1.108 0.892,2 2,2 h 10 c 1.108,0 2,-0.892 2,-2 v -10 c 0,-1.108 -0.892,-2 -2,-2 z m 0,1 h 10 c 0.554,0 1,0.446 1,1 v 10 c 0,0.554 -0.446,1 -1,1 H 3 c -0.554,0 -1,-0.446 -1,-1 v -10 c 0,-0.554 0.446,-1 1,-1 z"
-         id="path1"
-         style="display:inline" />
+         id="path1" />
     </g>
   </g>
-  <metadata
-     id="metadata2">
-    <rdf:RDF>
-      <cc:Work
-         rdf:about="">
-        <dc:title>Gnome Symbolic Icon Theme</dc:title>
-      </cc:Work>
-    </rdf:RDF>
-  </metadata>
 </svg>

@@ -41,6 +41,9 @@ impl InfoBox {
         title.set_single_line_mode(true);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.add_css_class("quiet-player-info-title");
+        // quiet-player-info-title-track-reveal
+        title.add_css_class("quiet-player-info-title-clickable");
+        crate::tooltips::set_tooltip_text(&title, Some("Показати відтворюваний трек у фонотеці"));
 
         let artist_album = gtk::Label::new(None);
         artist_album.set_halign(gtk::Align::Fill);
@@ -71,8 +74,25 @@ impl InfoBox {
         &self.root
     }
 
+    pub fn connect_title_clicked<F>(&self, callback: F)
+    where
+        F: Fn() + 'static,
+    {
+        let click = gtk::GestureClick::new();
+        click.set_button(gtk::gdk::BUTTON_PRIMARY);
+        click.connect_pressed(move |_gesture, _press_count, _x, _y| callback());
+        self.title.add_controller(click);
+    }
+
     pub fn set_metadata(&self, title: &str, artist_album: &str) {
         self.title.set_text(title);
+        // quiet-player-info-title-pointer-v1
+        // Show the hand cursor only while a real track title is available.
+        self.title.set_cursor_from_name(if title.trim().is_empty() {
+            None
+        } else {
+            Some("pointer")
+        });
         self.artist_album.set_text(artist_album);
     }
 

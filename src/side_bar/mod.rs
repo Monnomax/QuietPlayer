@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
 
@@ -15,6 +16,15 @@ struct SidebarState {
     selected_album: Option<String>,
     selected_initial: Option<String>,
     expanded_artists: HashSet<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct NavigationState {
+    pub selected_artist: Option<String>,
+    pub selected_album: Option<String>,
+    pub selected_initial: Option<String>,
+    pub expanded_artists: HashSet<String>,
+    pub scroll_value: f64,
 }
 
 #[derive(Clone, Default)]
@@ -33,6 +43,7 @@ struct ArtistGroup {
 #[derive(Clone)]
 pub struct SideBar {
     root: gtk::Box,
+    scrolled: gtk::ScrolledWindow,
     content: gtk::Box,
     alphabet_search: gtk::FlowBox,
     alphabet_search_enabled: Rc<Cell<bool>>,
@@ -96,6 +107,7 @@ impl SideBar {
 
         let side_bar = Self {
             root,
+            scrolled,
             content,
             alphabet_search,
             alphabet_search_enabled: Rc::new(Cell::new(alphabet_search_enabled)),
@@ -161,6 +173,67 @@ impl SideBar {
         };
 
         if had_selection {
+            self.rebuild();
+        }
+        (self.on_filter_changed)(None, None);
+    }
+
+    /// Captures the complete navigation context at the moment a track is activated.
+    pub fn capture_navigation_state(&self) -> NavigationState {
+        let state = self.state.borrow();
+        NavigationState {
+            selected_artist: state.selected_artist.clone(),
+            selected_album: state.selected_album.clone(),
+            selected_initial: state.selected_initial.clone(),
+            expanded_artists: state.expanded_artists.clone(),
+            scroll_value: self.scrolled.vadjustment().value(),
+        }
+    }
+
+    /// Restores the SideBar selection and the scroll position captured at playback start.
+    pub fn restore_navigation_state(&self, navigation: &NavigationState) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.selected_artist = navigation.selected_artist.clone();
+            state.selected_album = navigation.selected_album.clone();
+            state.selected_initial = navigation.selected_initial.clone();
+            state.expanded_artists = navigation.expanded_artists.clone();
+        }
+        self.rebuild();
+        (self.on_filter_changed)(
+            navigation.selected_artist.clone(),
+            navigation.selected_album.clone(),
+        );
+
+        let adjustment = self.scrolled.vadjustment();
+        let requested_value = navigation.scroll_value;
+        let attempts = Rc::new(Cell::new(0_u16));
+        self.scrolled
+            .add_tick_callback(move |_scrolled, _frame_clock| {
+                let attempt = attempts.get().saturating_add(1);
+                attempts.set(attempt);
+                if adjustment.page_size() <= 0.0 && attempt < 120 {
+                    return glib::ControlFlow::Continue;
+                }
+                let maximum = (adjustment.upper() - adjustment.page_size()).max(0.0);
+                adjustment.set_value(requested_value.clamp(0.0, maximum));
+                glib::ControlFlow::Break
+            });
+    }
+
+    /// Clears every library-navigation selection before jumping to a playing track.
+    pub fn clear_all_selections(&self) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let changed = state.selected_artist.is_some()
+                || state.selected_album.is_some()
+                || state.selected_initial.is_some();
+            state.selected_artist = None;
+            state.selected_album = None;
+            state.selected_initial = None;
+            changed
+        };
+        if changed {
             self.rebuild();
         }
         (self.on_filter_changed)(None, None);

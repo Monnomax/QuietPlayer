@@ -84,6 +84,19 @@ impl MainBar {
         self.search.connect_search_changed(callback);
     }
 
+    pub fn connect_title_clicked<F>(&self, callback: F)
+    where
+        F: Fn() -> String + 'static,
+    {
+        let search_entry = self.search.downgrade_entry();
+        self.info.connect_title_clicked(move || {
+            let query = callback();
+            if let Some(entry) = search_entry.upgrade() {
+                entry.set_text(&query);
+            }
+        });
+    }
+
     /// Adds native maximize-on-double-click and Wayland window dragging to MainBar.
     /// Child controls keep their click behavior; dragging begins only after GTK
     /// recognizes an actual pointer drag.
@@ -370,6 +383,7 @@ fn main_bar_target_is_interactive(
             || target.is::<gtk::ProgressBar>()
             || target.is::<gtk::Picture>()
             || target.has_css_class("quiet-player-clickable-timecode")
+            || target.has_css_class("quiet-player-info-title-clickable")
         {
             interactive = true;
         }

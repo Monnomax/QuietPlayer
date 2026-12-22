@@ -21,9 +21,15 @@ use crate::media::metadata::read_track_metadata;
 use crate::mpris::MprisServer;
 use crate::playback::{PlaybackController, PlaybackQueue};
 use crate::settings::SettingsWindow;
-use crate::side_bar::SideBar;
+use crate::side_bar::{NavigationState as SideBarNavigationState, SideBar};
 use crate::tool_bar::ToolBar;
-use crate::track_list::TrackList;
+use crate::track_list::{TrackList, ViewState as TrackListViewState};
+
+#[derive(Clone)]
+struct PlaybackLibraryContext {
+    side_bar: SideBarNavigationState,
+    track_list: TrackListViewState,
+}
 
 const WINDOW_WIDTH: i32 = 1200;
 const WINDOW_HEIGHT: i32 = 600;
@@ -395,8 +401,24 @@ fn show_window(
     let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
         persist_sort_state(&app_state_for_sort, sort_state);
     });
+
+    let side_bar_slot: Rc<RefCell<Option<SideBar>>> = Rc::new(RefCell::new(None));
+    let playback_library_context: Rc<RefCell<Option<PlaybackLibraryContext>>> =
+        Rc::new(RefCell::new(None));
+    let side_bar_for_track_activation = Rc::clone(&side_bar_slot);
+    let context_for_track_activation = Rc::clone(&playback_library_context);
     let track_list = TrackList::new(
-        move |path| {
+        move |path, track_list_view_state| {
+            let side_bar_state = side_bar_for_track_activation
+                .borrow()
+                .as_ref()
+                .map(SideBar::capture_navigation_state);
+            if let Some(side_bar_state) = side_bar_state {
+                *context_for_track_activation.borrow_mut() = Some(PlaybackLibraryContext {
+                    side_bar: side_bar_state,
+                    track_list: track_list_view_state,
+                });
+            }
             let snapshot = controller_for_track_list.snapshot();
             let current_path = controller_for_track_list.current_path();
             let mut queue = queue_for_track_list.borrow_mut();
@@ -432,8 +454,31 @@ fn show_window(
 
     // quiet-player-alphabet-search-initial-title-visibility
     side_bar.set_alphabet_search_enabled(initial_alphabet_search_enabled);
+    *side_bar_slot.borrow_mut() = Some(side_bar.clone());
 
     track_list.set_current_track(controller.current_path().as_deref());
+
+    // quiet-player-info-title-return-context-v2
+    let controller_for_info_title = Rc::clone(&controller);
+    let track_list_for_info_title = track_list.clone();
+    let side_bar_for_info_title = side_bar.clone();
+    let context_for_info_title = Rc::clone(&playback_library_context);
+    main_bar.connect_title_clicked(move || {
+        if controller_for_info_title.current_path().is_none() {
+            return String::new();
+        }
+        if let Some(context) = context_for_info_title.borrow().clone() {
+            side_bar_for_info_title.restore_navigation_state(&context.side_bar);
+            track_list_for_info_title.restore_view_state(&context.track_list);
+            context.track_list.search_query
+        } else {
+            if let Some(path) = controller_for_info_title.current_path() {
+                side_bar_for_info_title.clear_all_selections();
+                track_list_for_info_title.reveal_track(&path);
+            }
+            String::new()
+        }
+    });
 
     let library_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     library_content.set_hexpand(true);
@@ -617,8 +662,12 @@ fn show_window(
     spacer.set_hexpand(true);
     tool_bar.panel().append(&spacer);
 
-    let equalizer_image = gtk::Image::from_icon_name("multimedia-equalizer-symbolic");
-    equalizer_image.set_pixel_size(16);
+    let equalizer_icon_file = gio::File::for_path(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/icons/hicolor/scalable/actions/multimedia-equalizer-symbolic.svg"),
+    );
+    let equalizer_icon = gtk::IconPaintable::for_file(&equalizer_icon_file, 16, 1);
+    let equalizer_image = gtk::Image::from_paintable(Some(&equalizer_icon));
     equalizer_image.add_css_class("quiet-player-settings-icon");
     let equalizer_button = gtk::Button::builder()
         .child(&equalizer_image)

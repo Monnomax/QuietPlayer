@@ -19,10 +19,22 @@ use columns::{column_value, load_visible_columns, visible_specs};
 const TRACK_ROW_HEIGHT: i32 = 34;
 const ROW_FILLER_CAPACITY: usize = 128;
 
+#[derive(Clone, Debug)]
+pub struct ViewState {
+    pub search_query: String,
+    pub library_filter: (Option<String>, Option<String>),
+    pub vertical_scroll: f64,
+    pub horizontal_scroll: f64,
+}
+
 #[derive(Clone)]
 pub struct TrackList {
     root: gtk::Box,
     list_view: gtk::ListView,
+    vertical_adjustment: gtk::Adjustment,
+    horizontal_adjustment: gtk::Adjustment,
+    pending_reveal_path: Rc<RefCell<Option<PathBuf>>>,
+    pending_view_restore: Rc<RefCell<Option<ViewState>>>,
     row_filler: gtk::Box,
     string_list: gtk::StringList,
     visible_track_indices: Rc<RefCell<Vec<usize>>>,
@@ -52,7 +64,7 @@ impl TrackList {
         on_sort_state_changed: Rc<dyn Fn(SortState)>,
     ) -> Self
     where
-        F: Fn(PathBuf) + 'static,
+        F: Fn(PathBuf, ViewState) + 'static,
     {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_hexpand(true);
@@ -61,12 +73,14 @@ impl TrackList {
         let string_list = gtk::StringList::new(&[]);
         let selection_model = gtk::MultiSelection::new(Some(string_list.clone()));
 
-        let on_track_activated: Rc<dyn Fn(PathBuf)> = Rc::new(on_track_activated);
+        let on_track_activated: Rc<dyn Fn(PathBuf, ViewState)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
         let search_query = Rc::new(RefCell::new(String::new()));
         let library_filter = Rc::new(RefCell::new((None, None)));
         let scanning = Rc::new(Cell::new(false));
         let current_track_path = Rc::new(RefCell::new(None::<PathBuf>));
+        let pending_reveal_path = Rc::new(RefCell::new(None::<PathBuf>));
+        let pending_view_restore = Rc::new(RefCell::new(None::<ViewState>));
         let visible_columns = Rc::new(RefCell::new(load_visible_columns()));
         let column_widths = Rc::new(RefCell::new(columns::load_column_widths()));
         let auto_column_width_enabled = Rc::new(Cell::new(initial_auto_column_width));
@@ -219,27 +233,6 @@ impl TrackList {
             });
             row_filler.append(&row);
         }
-
-        let tracks_for_activation = Rc::clone(&tracks);
-        let indices_for_activation = Rc::clone(&visible_track_indices);
-        let activate_for_view = Rc::clone(&on_track_activated);
-        list_view.connect_activate(move |_, position| {
-            let Some(track_index) = indices_for_activation
-                .borrow()
-                .get(position as usize)
-                .copied()
-            else {
-                return;
-            };
-            let Some(path) = tracks_for_activation
-                .borrow()
-                .get(track_index)
-                .map(|track| track.path.clone())
-            else {
-                return;
-            };
-            activate_for_view(path);
-        });
 
         // A shared horizontal adjustment keeps the header aligned with the rows
         // when users enable more columns than fit in the window.
@@ -417,6 +410,38 @@ impl TrackList {
         scrolled.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
         scrolled.set_hadjustment(Some(&horizontal_adjustment));
         scrolled.set_child(Some(&list_view));
+        let vertical_adjustment = scrolled.vadjustment();
+
+        let tracks_for_activation = Rc::clone(&tracks);
+        let indices_for_activation = Rc::clone(&visible_track_indices);
+        let search_for_activation = Rc::clone(&search_query);
+        let filter_for_activation = Rc::clone(&library_filter);
+        let vertical_for_activation = vertical_adjustment.clone();
+        let horizontal_for_activation = horizontal_adjustment.clone();
+        let activate_for_view = Rc::clone(&on_track_activated);
+        list_view.connect_activate(move |_, position| {
+            let Some(track_index) = indices_for_activation
+                .borrow()
+                .get(position as usize)
+                .copied()
+            else {
+                return;
+            };
+            let Some(path) = tracks_for_activation
+                .borrow()
+                .get(track_index)
+                .map(|track| track.path.clone())
+            else {
+                return;
+            };
+            let view_state = ViewState {
+                search_query: search_for_activation.borrow().clone(),
+                library_filter: filter_for_activation.borrow().clone(),
+                vertical_scroll: vertical_for_activation.value(),
+                horizontal_scroll: horizontal_for_activation.value(),
+            };
+            activate_for_view(path, view_state);
+        });
 
         let body = gtk::Overlay::new();
         body.set_hexpand(true);
@@ -452,6 +477,10 @@ impl TrackList {
         Self {
             root,
             list_view,
+            vertical_adjustment,
+            horizontal_adjustment,
+            pending_reveal_path,
+            pending_view_restore,
             row_filler,
             string_list,
             visible_track_indices,
@@ -604,6 +633,120 @@ impl TrackList {
         self.update_empty_hint(tracks.len(), visible_count);
     }
 
+    /// Clears transient filters and scrolls the current playing track into view.
+    /// If the library scan is still running, the target is applied when it completes.
+    pub fn reveal_track(&self, path: &Path) {
+        *self.search_query.borrow_mut() = String::new();
+        *self.library_filter.borrow_mut() = (None, None);
+
+        if self.scanning.get() {
+            *self.pending_reveal_path.borrow_mut() = Some(path.to_path_buf());
+            return;
+        }
+
+        let tracks = self.tracks.borrow();
+        let visible_count = render_track_rows(
+            &self.string_list,
+            &self.visible_track_indices,
+            tracks.as_slice(),
+            "",
+            &(None, None),
+        );
+        update_row_filler(&self.row_filler, visible_count);
+        self.update_empty_hint(tracks.len(), visible_count);
+        drop(tracks);
+        self.scroll_to_track(path);
+    }
+
+    fn scroll_to_track(&self, path: &Path) {
+        let position = {
+            let tracks = self.tracks.borrow();
+            let visible_indices = self.visible_track_indices.borrow();
+            visible_indices.iter().position(|track_index| {
+                tracks
+                    .get(*track_index)
+                    .is_some_and(|track| track.path.as_path() == path)
+            })
+        };
+        let Some(position) = position else {
+            return;
+        };
+
+        let visible_count = self.visible_track_indices.borrow().len();
+        let expected_content_height = visible_count as f64 * TRACK_ROW_HEIGHT as f64;
+        let adjustment = self.vertical_adjustment.clone();
+        let attempts = Rc::new(Cell::new(0_u16));
+        self.list_view
+            .add_tick_callback(move |_list_view, _frame_clock| {
+                let attempt = attempts.get().saturating_add(1);
+                attempts.set(attempt);
+                let upper = adjustment.upper();
+                let page_size = adjustment.page_size();
+
+                // Wait for GtkListView to publish the new full content height after filtering.
+                if expected_content_height > page_size
+                    && upper + 1.0 < expected_content_height
+                    && attempt < 120
+                {
+                    return glib::ControlFlow::Continue;
+                }
+
+                adjustment.set_value(centered_track_scroll_value(position, page_size, upper));
+                glib::ControlFlow::Break
+            });
+    }
+
+    /// Restores the library view that was active when the current playback began.
+    pub fn restore_view_state(&self, view: &ViewState) {
+        *self.search_query.borrow_mut() = view.search_query.clone();
+        *self.library_filter.borrow_mut() = view.library_filter.clone();
+
+        if self.scanning.get() {
+            *self.pending_view_restore.borrow_mut() = Some(view.clone());
+            return;
+        }
+
+        let tracks = self.tracks.borrow();
+        let visible_count = render_track_rows(
+            &self.string_list,
+            &self.visible_track_indices,
+            tracks.as_slice(),
+            &view.search_query,
+            &view.library_filter,
+        );
+        update_row_filler(&self.row_filler, visible_count);
+        self.update_empty_hint(tracks.len(), visible_count);
+        drop(tracks);
+        self.restore_scroll_position(view, visible_count);
+    }
+
+    fn restore_scroll_position(&self, view: &ViewState, visible_count: usize) {
+        let vertical = self.vertical_adjustment.clone();
+        let horizontal = self.horizontal_adjustment.clone();
+        let vertical_value = view.vertical_scroll;
+        let horizontal_value = view.horizontal_scroll;
+        let expected_height = visible_count as f64 * TRACK_ROW_HEIGHT as f64;
+        let attempts = Rc::new(Cell::new(0_u16));
+        self.list_view
+            .add_tick_callback(move |_list_view, _frame_clock| {
+                let attempt = attempts.get().saturating_add(1);
+                attempts.set(attempt);
+                let page_size = vertical.page_size();
+                if expected_height > page_size
+                    && vertical.upper() + 1.0 < expected_height
+                    && attempt < 120
+                {
+                    return glib::ControlFlow::Continue;
+                }
+
+                let vertical_max = (vertical.upper() - vertical.page_size()).max(0.0);
+                let horizontal_max = (horizontal.upper() - horizontal.page_size()).max(0.0);
+                vertical.set_value(vertical_value.clamp(0.0, vertical_max));
+                horizontal.set_value(horizontal_value.clamp(0.0, horizontal_max));
+                glib::ControlFlow::Break
+            });
+    }
+
     fn update_empty_hint(&self, total_count: usize, visible_count: usize) {
         if self.scanning.get() {
             return;
@@ -709,6 +852,35 @@ impl TrackList {
         );
         update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(sorted_tracks.len(), visible_count);
+        if let Some(view) = self.pending_view_restore.borrow_mut().take() {
+            let visible_count = self.visible_track_indices.borrow().len();
+            self.restore_scroll_position(&view, visible_count);
+        }
+        if let Some(path) = self.pending_reveal_path.borrow_mut().take() {
+            self.scroll_to_track(&path);
+        }
+    }
+}
+
+fn centered_track_scroll_value(position: usize, page_size: f64, upper: f64) -> f64 {
+    let row_height = TRACK_ROW_HEIGHT as f64;
+    let desired = position as f64 * row_height - (page_size - row_height) / 2.0;
+    desired.clamp(0.0, (upper - page_size).max(0.0))
+}
+
+#[cfg(test)]
+mod centered_track_scroll_tests {
+    use super::centered_track_scroll_value;
+
+    #[test]
+    fn playing_track_is_centered_when_scroll_range_allows_it() {
+        assert_eq!(centered_track_scroll_value(10, 200.0, 1_000.0), 257.0);
+    }
+
+    #[test]
+    fn scroll_position_is_clamped_at_both_ends() {
+        assert_eq!(centered_track_scroll_value(0, 200.0, 1_000.0), 0.0);
+        assert_eq!(centered_track_scroll_value(100, 200.0, 1_000.0), 800.0);
     }
 }
 

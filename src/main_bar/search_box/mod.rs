@@ -77,6 +77,10 @@ impl SearchBox {
         clear_icon.add_controller(controller);
     }
 
+    pub fn downgrade_entry(&self) -> glib::WeakRef<gtk::SearchEntry> {
+        self.entry.downgrade()
+    }
+
     pub fn connect_search_changed<F>(&self, callback: F)
     where
         F: Fn(String) + 'static,
