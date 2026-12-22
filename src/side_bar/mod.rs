@@ -51,7 +51,7 @@ impl SideBar {
         F: Fn(Option<String>, Option<String>) + 'static,
     {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.set_size_request(330, -1);
+        root.set_size_request(300, -1);
         root.set_hexpand(false);
         root.set_vexpand(true);
         root.add_css_class("quiet-player-side-bar");
@@ -69,7 +69,7 @@ impl SideBar {
         alphabet_search.set_selection_mode(gtk::SelectionMode::None);
         alphabet_search.set_homogeneous(true);
         alphabet_search.set_min_children_per_line(1);
-        alphabet_search.set_max_children_per_line(15);
+        alphabet_search.set_max_children_per_line(12);
         alphabet_search.set_row_spacing(0);
         alphabet_search.set_column_spacing(0);
         alphabet_search.set_hexpand(true);

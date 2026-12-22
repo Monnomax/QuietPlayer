@@ -436,7 +436,7 @@ fn show_window(
     let library_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     library_content.set_hexpand(true);
     library_content.set_vexpand(true);
-    side_bar.widget().set_size_request(331, -1);
+    side_bar.widget().set_size_request(301, -1);
     side_bar.widget().set_hexpand(false);
     side_bar.widget().set_vexpand(true);
     library_content.append(side_bar.widget());
