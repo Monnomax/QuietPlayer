@@ -117,9 +117,10 @@ impl SideBar {
         if self.ignore_articles_in_artist_sorting.replace(enabled) != enabled {
             let mut state = self.state.borrow_mut();
             if state.selected_initial.as_deref().is_some_and(|selected| {
-                !state.artists.values().any(|artist| {
-                    artist_initial(&artist.display_name, enabled).as_deref() == Some(selected)
-                })
+                selected != "*"
+                    && !state.artists.values().any(|artist| {
+                        artist_group_initial(artist, enabled).as_deref() == Some(selected)
+                    })
             }) {
                 state.selected_initial = None;
             }
@@ -156,10 +157,10 @@ impl SideBar {
             state.artists = artists;
 
             if state.selected_initial.as_deref().is_some_and(|selected| {
-                !state.artists.values().any(|artist| {
-                    artist_initial(&artist.display_name, ignore_articles).as_deref()
-                        == Some(selected)
-                })
+                selected != "*"
+                    && !state.artists.values().any(|artist| {
+                        artist_group_initial(artist, ignore_articles).as_deref() == Some(selected)
+                    })
             }) {
                 state.selected_initial = None;
             }
@@ -204,6 +205,7 @@ impl SideBar {
             &self.state,
             &self.on_filter_changed,
             self.ignore_articles_in_artist_sorting.get(),
+            self.alphabet_search_enabled.get(),
         );
     }
 }
@@ -253,6 +255,7 @@ fn rebuild_content(
     state: &Rc<RefCell<SidebarState>>,
     on_filter_changed: &Rc<dyn Fn(Option<String>, Option<String>)>,
     ignore_articles_in_artist_sorting: bool,
+    alphabet_search_enabled: bool,
 ) {
     while let Some(child) = content.first_child() {
         content.remove(&child);
@@ -277,16 +280,19 @@ fn rebuild_content(
             ignore_articles_in_artist_sorting,
         )
     });
-    if let Some(selected_initial) = selected_initial.as_deref() {
+    if let Some(selected_initial) = selected_initial.as_deref().filter(|value| *value != "*") {
         artist_entries.retain(|(_, artist)| {
-            artist_initial(&artist.display_name, ignore_articles_in_artist_sorting).as_deref()
+            artist_group_initial(artist, ignore_articles_in_artist_sorting).as_deref()
                 == Some(selected_initial)
         });
     }
 
     let mut row_index = 0usize;
     let all_row = sidebar_row(row_index);
-    row_index += 1;
+    all_row.set_visible(!alphabet_search_enabled);
+    if !alphabet_search_enabled {
+        row_index += 1;
+    }
     if selected_artist.is_none() {
         all_row.add_css_class("quiet-player-sidebar-item-selected");
     }
@@ -299,6 +305,7 @@ fn rebuild_content(
             let mut state = state_for_all.borrow_mut();
             state.selected_artist = None;
             state.selected_album = None;
+            state.selected_initial = None;
         }
         callback_for_all(None, None);
         if let Some(content) = content_for_all.upgrade() {
@@ -307,6 +314,7 @@ fn rebuild_content(
                 &state_for_all,
                 &callback_for_all,
                 ignore_articles_in_artist_sorting,
+                alphabet_search_enabled,
             );
         }
     });
@@ -346,6 +354,7 @@ fn rebuild_content(
                     &state_for_artist,
                     &callback_for_artist,
                     ignore_articles_in_artist_sorting,
+                    alphabet_search_enabled,
                 );
             }
         });
@@ -375,6 +384,7 @@ fn rebuild_content(
                     &state_for_disclosure,
                     &callback_for_disclosure,
                     ignore_articles_in_artist_sorting,
+                    alphabet_search_enabled,
                 );
             }
         });
@@ -417,6 +427,7 @@ fn rebuild_content(
                             &state_for_album,
                             &callback_for_album,
                             ignore_articles_in_artist_sorting,
+                            alphabet_search_enabled,
                         );
                     }
                 });
@@ -480,16 +491,33 @@ fn artist_initial(name: &str, ignore_articles: bool) -> Option<String> {
     crate::track_list::artist_initial_for_sort(name, ignore_articles)
 }
 
+fn artist_group_initial(artist: &ArtistGroup, ignore_articles: bool) -> Option<String> {
+    if artist.filter_value.trim().is_empty() {
+        Some("!".to_owned())
+    } else {
+        artist_initial(&artist.display_name, ignore_articles)
+    }
+}
+
 fn available_artist_initials(
     artists: &BTreeMap<String, ArtistGroup>,
     ignore_articles: bool,
 ) -> Vec<String> {
-    artists
+    let has_unknown_artist = artists
         .values()
+        .any(|artist| artist.filter_value.trim().is_empty());
+    let mut initials = vec!["*".to_owned()];
+    if has_unknown_artist {
+        initials.push("!".to_owned());
+    }
+
+    let regular_initials = artists
+        .values()
+        .filter(|artist| !artist.filter_value.trim().is_empty())
         .filter_map(|artist| artist_initial(&artist.display_name, ignore_articles))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+        .collect::<BTreeSet<_>>();
+    initials.extend(regular_initials);
+    initials
 }
 
 fn rebuild_alphabet_search(
@@ -504,9 +532,14 @@ fn rebuild_alphabet_search(
         alphabet_search.remove(&child);
     }
 
-    let (artists, selected_initial) = {
+    let (artists, selected_initial, selected_artist, selected_album) = {
         let state = state.borrow();
-        (state.artists.clone(), state.selected_initial.clone())
+        (
+            state.artists.clone(),
+            state.selected_initial.clone(),
+            state.selected_artist.clone(),
+            state.selected_album.clone(),
+        )
     };
     let initials = available_artist_initials(&artists, ignore_articles_in_artist_sorting);
     alphabet_search.set_visible(enabled && !initials.is_empty());
@@ -524,7 +557,15 @@ fn rebuild_alphabet_search(
         letter.set_can_target(true);
         letter.set_focusable(false);
         letter.add_css_class("quiet-player-alphabet-search-letter");
-        if selected_initial.as_deref() == Some(initial.as_str()) {
+        let is_selected = if initial == "*" {
+            selected_initial.as_deref() == Some("*")
+                || (selected_initial.is_none()
+                    && selected_artist.is_none()
+                    && selected_album.is_none())
+        } else {
+            selected_initial.as_deref() == Some(initial.as_str())
+        };
+        if is_selected {
             letter.add_css_class("quiet-player-alphabet-search-letter-selected");
         }
 
@@ -551,13 +592,21 @@ fn rebuild_alphabet_search(
         let callback_for_letter = Rc::clone(on_filter_changed);
         let initial_for_letter = initial.clone();
         click.connect_released(move |_, _, _, _| {
+            let selecting_all_tracks = initial_for_letter == "*";
             {
                 let mut state = state_for_letter.borrow_mut();
-                if state.selected_initial.as_deref() == Some(initial_for_letter.as_str()) {
+                if selecting_all_tracks {
+                    state.selected_artist = None;
+                    state.selected_album = None;
+                    state.selected_initial = Some("*".to_owned());
+                } else if state.selected_initial.as_deref() == Some(initial_for_letter.as_str()) {
                     state.selected_initial = None;
                 } else {
                     state.selected_initial = Some(initial_for_letter.clone());
                 }
+            }
+            if selecting_all_tracks {
+                callback_for_letter(None, None);
             }
 
             if let (Some(content), Some(alphabet_search)) = (
@@ -569,6 +618,7 @@ fn rebuild_alphabet_search(
                     &state_for_letter,
                     &callback_for_letter,
                     ignore_articles_in_artist_sorting,
+                    enabled,
                 );
                 rebuild_alphabet_search(
                     &alphabet_search,
@@ -596,7 +646,8 @@ fn track_artist(track: &TrackInfo) -> &str {
 
 #[cfg(test)]
 mod alphabet_search_tests {
-    use super::artist_initial;
+    use super::{artist_group_initial, artist_initial, available_artist_initials, ArtistGroup};
+    use std::collections::BTreeMap;
 
     #[test]
     fn initials_are_case_insensitive_and_trimmed() {
@@ -635,6 +686,63 @@ mod alphabet_search_tests {
         assert_eq!(
             artist_initial("A Tribe Called Quest", false),
             Some("A".to_owned())
+        );
+    }
+
+    #[test]
+    fn empty_artist_group_uses_exclamation_mark() {
+        let unknown = ArtistGroup {
+            filter_value: String::new(),
+            display_name: "Невідомий виконавець".to_owned(),
+            ..ArtistGroup::default()
+        };
+        assert_eq!(artist_group_initial(&unknown, false), Some("!".to_owned()));
+    }
+
+    #[test]
+    fn alphabet_cells_start_with_all_tracks_then_unknown_artist() {
+        let artists = BTreeMap::from([
+            (
+                String::new(),
+                ArtistGroup {
+                    filter_value: String::new(),
+                    display_name: "Невідомий виконавець".to_owned(),
+                    ..ArtistGroup::default()
+                },
+            ),
+            (
+                "the beatles".to_owned(),
+                ArtistGroup {
+                    filter_value: "The Beatles".to_owned(),
+                    display_name: "The Beatles".to_owned(),
+                    ..ArtistGroup::default()
+                },
+            ),
+            (
+                "justice".to_owned(),
+                ArtistGroup {
+                    filter_value: "Justice".to_owned(),
+                    display_name: "Justice".to_owned(),
+                    ..ArtistGroup::default()
+                },
+            ),
+        ]);
+        assert_eq!(
+            available_artist_initials(&artists, true),
+            vec![
+                "*".to_owned(),
+                "!".to_owned(),
+                "B".to_owned(),
+                "J".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn all_tracks_cell_is_available_even_without_artist_groups() {
+        assert_eq!(
+            available_artist_initials(&BTreeMap::new(), false),
+            vec!["*".to_owned()]
         );
     }
 }

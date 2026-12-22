@@ -312,11 +312,14 @@ button.quiet-player-sidebar-disclosure {
     padding: 0;
     border-radius: 10px;
     font-weight: 400;
+    color: #969696;
 }
 
 button.quiet-player-sidebar-disclosure image {
+    
     min-width: 16px;
     min-height: 16px;
+    background-color: green;
 }
 
 .quiet-player-sidebar-artist-row {
