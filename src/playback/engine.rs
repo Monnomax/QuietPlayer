@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use rodio::Source;
 
+use super::equalizer::{EqualizerControl, EqualizerSource};
 use super::state::{
     AudioPlayback, PlaybackController, PlaybackSnapshot, PlaybackState, RepeatMode,
 };
@@ -18,6 +19,7 @@ fn create_player(
     paused: bool,
     volume: f32,
     rate: f32,
+    equalizer: EqualizerControl,
 ) -> Result<(rodio::Player, Option<Duration>), Box<dyn Error>> {
     let file = File::open(path)?;
     // Symphonia needs the real file length for reliable backward/random seeking.
@@ -45,7 +47,7 @@ fn create_player(
     let duration = decoder.total_duration();
 
     let player = rodio::Player::connect_new(output.mixer());
-    player.append(decoder);
+    player.append(EqualizerSource::new(decoder, equalizer));
     player.set_volume(volume);
     player.set_speed(rate);
     if paused {
@@ -60,9 +62,10 @@ fn start_playback(
     paused: bool,
     volume: f32,
     rate: f32,
+    equalizer: EqualizerControl,
 ) -> Result<AudioPlayback, Box<dyn Error>> {
     let output = rodio::DeviceSinkBuilder::open_default_sink()?;
-    let (player, duration) = create_player(&output, path, paused, volume, rate)?;
+    let (player, duration) = create_player(&output, path, paused, volume, rate, equalizer)?;
     Ok(AudioPlayback {
         player,
         output,
@@ -76,13 +79,21 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
     };
     let volume = state.volume;
     let rate = state.rate;
+    let equalizer = state.equalizer.clone();
 
     if let Some(playback) = state.playback.as_mut() {
-        let (player, duration) = create_player(&playback.output, &path, paused, volume, rate)?;
+        let (player, duration) = create_player(
+            &playback.output,
+            &path,
+            paused,
+            volume,
+            rate,
+            equalizer.clone(),
+        )?;
         playback.player = player;
         playback.duration = duration;
     } else {
-        state.playback = Some(start_playback(&path, paused, volume, rate)?);
+        state.playback = Some(start_playback(&path, paused, volume, rate, equalizer)?);
     }
 
     state.paused = paused;
@@ -168,10 +179,26 @@ impl PlaybackController {
         state.repeat_mode = repeat_mode;
     }
 
+    /// Restore the persisted ten-band EQ curve before the first source is opened.
+    pub fn restore_equalizer(&self, enabled: bool, gains_db: [f32; 10]) {
+        self.state
+            .borrow()
+            .equalizer
+            .set_settings(enabled, gains_db);
+    }
+
+    pub fn set_equalizer_enabled(&self, enabled: bool) {
+        self.state.borrow().equalizer.set_enabled(enabled);
+    }
+
+    pub fn set_equalizer_gains_db(&self, gains_db: [f32; 10]) {
+        self.state.borrow().equalizer.set_gains_db(gains_db);
+    }
+
     fn open_track_with_paused(&self, path: &Path, paused: bool) -> Result<(), Box<dyn Error>> {
-        let (volume, rate) = {
+        let (volume, rate, equalizer) = {
             let state = self.state.borrow();
-            (state.volume, state.rate)
+            (state.volume, state.rate, state.equalizer.clone())
         };
         {
             let mut state = self.state.borrow_mut();
@@ -183,7 +210,7 @@ impl PlaybackController {
             state.finished_event_pending = false;
         }
 
-        match start_playback(path, paused, volume, rate) {
+        match start_playback(path, paused, volume, rate, equalizer) {
             Ok(playback) => {
                 self.state.borrow_mut().playback = Some(playback);
                 Ok(())

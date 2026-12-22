@@ -1,4 +1,5 @@
 mod engine;
+pub(crate) mod equalizer;
 mod queue;
 mod state;
 

@@ -11,6 +11,7 @@ use adw::prelude::*;
 use adw::{gtk, Application, ApplicationWindow};
 
 use crate::app_state::{AppState, SortState};
+use crate::equalizer::EqualizerWindow;
 use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
 use crate::media::library::{
@@ -38,6 +39,7 @@ pub fn run() -> glib::ExitCode {
     {
         let state = app_state.borrow();
         controller.restore_modes(state.shuffle_enabled, state.repeat_mode);
+        controller.restore_equalizer(state.equalizer_enabled, state.equalizer_gains_db);
     }
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
 
@@ -502,10 +504,72 @@ fn show_window(
         }),
     );
 
+    let initial_equalizer_enabled = app_state.borrow().equalizer_enabled;
+    let initial_equalizer_gains_db = app_state.borrow().equalizer_gains_db;
+    let controller_for_equalizer_enabled = Rc::clone(&controller);
+    let app_state_for_equalizer_enabled = Rc::clone(&app_state);
+    let on_equalizer_enabled_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
+        controller_for_equalizer_enabled.set_equalizer_enabled(enabled);
+        let result = {
+            let mut state = app_state_for_equalizer_enabled.borrow_mut();
+            state.equalizer_enabled = enabled;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти стан еквалайзера: {error}");
+        }
+    });
+    let controller_for_equalizer_gains = Rc::clone(&controller);
+    let app_state_for_equalizer_gains = Rc::clone(&app_state);
+    let equalizer_save_pending = Rc::new(Cell::new(false));
+    let on_equalizer_gains_changed: Rc<dyn Fn([f32; 10])> = Rc::new(move |gains_db| {
+        controller_for_equalizer_gains.set_equalizer_gains_db(gains_db);
+        app_state_for_equalizer_gains
+            .borrow_mut()
+            .equalizer_gains_db = gains_db;
+        // Persist slider drags in short intervals, not on every pointer event.
+        if !equalizer_save_pending.replace(true) {
+            let pending = Rc::clone(&equalizer_save_pending);
+            let state = Rc::clone(&app_state_for_equalizer_gains);
+            glib::timeout_add_local(Duration::from_millis(300), move || {
+                pending.set(false);
+                if let Err(error) = state.borrow().save() {
+                    eprintln!("Quiet Player: не вдалося зберегти криву еквалайзера: {error}");
+                }
+                glib::ControlFlow::Break
+            });
+        }
+    });
+    let equalizer_window = EqualizerWindow::new(
+        &window,
+        initial_equalizer_enabled,
+        initial_equalizer_gains_db,
+        on_equalizer_enabled_changed,
+        on_equalizer_gains_changed,
+    );
+
     let tool_bar = ToolBar::new();
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     tool_bar.panel().append(&spacer);
+
+    let equalizer_image = gtk::Image::from_icon_name("multimedia-equalizer-symbolic");
+    equalizer_image.set_pixel_size(16);
+    equalizer_image.add_css_class("quiet-player-settings-icon");
+    let equalizer_button = gtk::Button::builder()
+        .child(&equalizer_image)
+        .has_frame(false)
+        .focusable(false)
+        .build();
+    crate::tooltips::set_tooltip_text(&equalizer_button, Some("Еквалайзер"));
+    equalizer_button.add_css_class("flat");
+    equalizer_button.add_css_class("quiet-player-settings-button");
+    equalizer_button.add_css_class("quiet-player-equalizer-button");
+    equalizer_button.set_valign(gtk::Align::Center);
+    equalizer_button.set_margin_end(4);
+    let equalizer_window_for_button = equalizer_window.clone();
+    equalizer_button.connect_clicked(move |_| equalizer_window_for_button.present());
+    tool_bar.panel().append(&equalizer_button);
 
     let settings_icon_file = gio::File::for_path(
         Path::new(env!("CARGO_MANIFEST_DIR"))

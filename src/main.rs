@@ -1,5 +1,6 @@
 mod app;
 mod app_state;
+mod equalizer;
 mod main_bar;
 mod media;
 mod mpris;

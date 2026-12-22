@@ -2,6 +2,8 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::equalizer::EqualizerControl;
+
 pub const ICON_SHUFFLE: &str = "media-playlist-shuffle-symbolic";
 pub const ICON_PREVIOUS: &str = "media-skip-backward-symbolic";
 pub const ICON_PLAY: &str = "media-playback-start-symbolic";
@@ -59,6 +61,7 @@ pub(crate) struct PlaybackState {
     pub(crate) repeat_mode: RepeatMode,
     pub(crate) volume: f32,
     pub(crate) rate: f32,
+    pub(crate) equalizer: EqualizerControl,
     pub(crate) finished_reported: bool,
     pub(crate) finished_event_pending: bool,
 }
@@ -74,6 +77,7 @@ impl Default for PlaybackState {
             repeat_mode: RepeatMode::Off,
             volume: 1.0,
             rate: 1.0,
+            equalizer: EqualizerControl::default(),
             finished_reported: false,
             finished_event_pending: false,
         }

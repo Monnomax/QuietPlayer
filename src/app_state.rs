@@ -23,6 +23,8 @@ pub struct AppState {
     pub launch_fullscreen: bool,
     pub ignore_articles_in_artist_sorting: bool,
     pub alphabet_search_enabled: bool,
+    pub equalizer_enabled: bool,
+    pub equalizer_gains_db: [f32; 10],
     pub sort_criteria: SortState,
     // Legacy primary-key fields are kept synchronized for compatibility.
     pub sort_column: Option<String>,
@@ -41,6 +43,8 @@ impl Default for AppState {
             launch_fullscreen: false,
             ignore_articles_in_artist_sorting: false,
             alphabet_search_enabled: true,
+            equalizer_enabled: false,
+            equalizer_gains_db: [0.0; 10],
             sort_criteria: Vec::new(),
             sort_column: None,
             sort_ascending: true,
@@ -103,6 +107,8 @@ impl AppState {
                 .copied()
                 .map(|value| value == "true")
                 .unwrap_or(true),
+            equalizer_enabled: values.get("equalizer_enabled").copied() == Some("true"),
+            equalizer_gains_db: parse_equalizer_gains(values.get("equalizer_gains_db").copied()),
             sort_criteria: sort_criteria.clone(),
             sort_column: primary_sort.as_ref().map(|(column, _)| column.clone()),
             sort_ascending: primary_sort
@@ -178,13 +184,21 @@ impl AppState {
             .as_deref()
             .map(encode_path)
             .unwrap_or_else(|| "-".to_owned());
+        let equalizer_gains_db = self
+            .equalizer_gains_db
+            .iter()
+            .map(|gain| format!("{gain:.1}"))
+            .collect::<Vec<_>>()
+            .join(",");
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,
             self.launch_fullscreen,
             self.alphabet_search_enabled,
+            self.equalizer_enabled,
+            equalizer_gains_db,
             self.ignore_articles_in_artist_sorting,
             self.sort_ascending,
             self.last_position_ms,
@@ -200,6 +214,23 @@ impl AppState {
         file.sync_all()?;
         fs::rename(&temporary, &path)
     }
+}
+
+fn parse_equalizer_gains(value: Option<&str>) -> [f32; 10] {
+    let Some(value) = value else {
+        return [0.0; 10];
+    };
+    let Ok(parsed) = value
+        .split(',')
+        .map(str::parse::<f32>)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return [0.0; 10];
+    };
+    if parsed.len() != 10 || parsed.iter().any(|gain| !gain.is_finite()) {
+        return [0.0; 10];
+    }
+    std::array::from_fn(|index| parsed[index].clamp(-12.0, 12.0))
 }
 
 fn is_valid_sort_column(column: &str) -> bool {
@@ -322,5 +353,27 @@ mod multi_sort_state_tests {
         assert_eq!(state.sort_criteria().len(), 2);
         assert_eq!(state.sort_column.as_deref(), Some("artist"));
         assert!(state.sort_ascending);
+    }
+
+    #[test]
+    fn equalizer_gains_parser_accepts_ten_bands_and_clamps_values() {
+        assert_eq!(
+            super::parse_equalizer_gains(Some("-12,-6,-3,0,1,2,3,6,9,12")),
+            [-12.0, -6.0, -3.0, 0.0, 1.0, 2.0, 3.0, 6.0, 9.0, 12.0]
+        );
+        assert_eq!(
+            super::parse_equalizer_gains(Some("-20,0,0,0,0,0,0,0,0,20")),
+            [-12.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12.0]
+        );
+    }
+
+    #[test]
+    fn equalizer_gains_parser_falls_back_to_flat_for_invalid_data() {
+        assert_eq!(super::parse_equalizer_gains(None), [0.0; 10]);
+        assert_eq!(super::parse_equalizer_gains(Some("1,2,3")), [0.0; 10]);
+        assert_eq!(
+            super::parse_equalizer_gains(Some("1,2,no,4,5,6,7,8,9,10")),
+            [0.0; 10]
+        );
     }
 }
