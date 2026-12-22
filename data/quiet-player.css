@@ -19,7 +19,7 @@ window.dark .quiet-player-main-bar {
 }
 
 window.light .quiet-player-main-bar {
-    background-color: #f5f5f6;
+    background-color: #f6f6f6;
 }
 
 /* ----------------------------- ControlBox --------------------------- */
@@ -108,7 +108,7 @@ window.dark .quiet-player-info-box {
 }
 
 window.light .quiet-player-info-box {
-    background-color: #eeeeef;
+    background-color: #eeeeee;
 }
 
 .quiet-player-info-box label.quiet-player-info-title {
@@ -151,7 +151,7 @@ window.dark .quiet-player-art-box {
 }
 
 window.light .quiet-player-art-box {
-    background-color: #eeeeef;
+    background-color: #f6f6f6;
 }
 
 /* ----------------------------- SearchBox ---------------------------- */
@@ -162,7 +162,8 @@ window.dark .quiet-player-search-entry {
 }
 
 window.light .quiet-player-search-entry {
-    background-color: #ffffff;
+    background-color: #eeeeee;
+    margin-right: 20px;
 }
 
 /* ----------------------------- Separators --------------------------- */
@@ -366,7 +367,7 @@ window.dark .quiet-player-alphabet-search {
 }
 
 window.light .quiet-player-alphabet-search {
-    background-color: #eeeeef;
+    background-color: #f6f6f6;
 }
 
 /* FlowBox wrappers stay transparent; there are no themed button surfaces. */
@@ -420,7 +421,7 @@ window.dark .quiet-player-column-header-row {
 }
 
 window.light .quiet-player-column-header-row {
-    background-color: #eeeeef;
+    background-color: #f6f6f6;
 }
 
 .quiet-player-column-header label {
