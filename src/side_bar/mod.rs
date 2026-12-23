@@ -194,6 +194,21 @@ impl SideBar {
         if already_active {
             return true;
         }
+
+        // quiet-player-sidebar-preserve-template-selection-v1
+        // A direction-only edit changes ordering, not the selected tag path.
+        let same_tag_hierarchy = self.state.borrow().mode == SidebarMode::Template
+            && same_template_hierarchy(&*self.template.borrow(), &template);
+        if same_tag_hierarchy {
+            *self.template.borrow_mut() = template;
+            self.rebuild_tree();
+            self.update_title_visibility();
+            self.rebuild();
+            // Deliberately do not emit SidebarSelection::All: TrackList keeps
+            // its current tag filter while AlphabetSearch keeps its selection.
+            return true;
+        }
+
         *self.template.borrow_mut() = template;
         {
             let mut state = self.state.borrow_mut();
@@ -214,6 +229,9 @@ impl SideBar {
     pub fn set_builtin_mode(&self, mode: SidebarMode) -> bool {
         if mode == SidebarMode::Template {
             return false;
+        }
+        if self.state.borrow().mode == mode {
+            return true;
         }
         {
             let mut state = self.state.borrow_mut();
@@ -485,6 +503,15 @@ impl SideBar {
             child = next;
         }
     }
+}
+
+fn same_template_hierarchy(current: &SidebarTemplate, next: &SidebarTemplate) -> bool {
+    current.levels.len() == next.levels.len()
+        && current
+            .levels
+            .iter()
+            .zip(&next.levels)
+            .all(|(current, next)| current.tag == next.tag)
 }
 
 // quiet-player-sidebar-metadata-sort-v1
@@ -1525,5 +1552,45 @@ mod tree_tests {
         )];
         let nodes = build_tree(&refs, &levels, 0, false);
         assert_eq!(nodes[0].filter.value, "Rock");
+    }
+}
+
+#[cfg(test)]
+mod template_hierarchy_tests {
+    use super::same_template_hierarchy;
+    use crate::sidebar_template::{AudioTag, SidebarLevel, SidebarTemplate, SortDirection};
+
+    fn template(levels: Vec<SidebarLevel>) -> SidebarTemplate {
+        SidebarTemplate {
+            id: "test-template".to_owned(),
+            name: "Test template".to_owned(),
+            levels,
+        }
+    }
+
+    #[test]
+    fn sort_direction_change_keeps_the_same_tag_hierarchy() {
+        let current = template(vec![
+            SidebarLevel::new(AudioTag::AlbumArtist, SortDirection::Ascending),
+            SidebarLevel::new(AudioTag::Album, SortDirection::Ascending),
+        ]);
+        let updated = template(vec![
+            SidebarLevel::new(AudioTag::AlbumArtist, SortDirection::Descending),
+            SidebarLevel::new(AudioTag::Album, SortDirection::Descending),
+        ]);
+        assert!(same_template_hierarchy(&current, &updated));
+    }
+
+    #[test]
+    fn changing_tag_order_is_a_different_hierarchy() {
+        let current = template(vec![
+            SidebarLevel::new(AudioTag::AlbumArtist, SortDirection::Ascending),
+            SidebarLevel::new(AudioTag::Album, SortDirection::Ascending),
+        ]);
+        let updated = template(vec![
+            SidebarLevel::new(AudioTag::Album, SortDirection::Ascending),
+            SidebarLevel::new(AudioTag::AlbumArtist, SortDirection::Ascending),
+        ]);
+        assert!(!same_template_hierarchy(&current, &updated));
     }
 }
