@@ -17,11 +17,14 @@ use crate::media::artwork::extract_album_art;
 use crate::media::library::{
     library_sources_modified, scan_library_sources_with_progress, ScanProgress, TrackInfo,
 };
+use crate::media::library_stats::{LibraryStatsStore, PlaybackCountTracker};
 use crate::media::metadata::read_track_metadata;
 use crate::mpris::MprisServer;
 use crate::playback::{PlaybackController, PlaybackQueue};
 use crate::settings::SettingsWindow;
-use crate::side_bar::{NavigationState as SideBarNavigationState, SideBar};
+use crate::side_bar::{
+    NavigationState as SideBarNavigationState, SideBar, SidebarMode, SidebarSelection,
+};
 use crate::sidebar_template::{AudioTag, SidebarTemplateCollection, TagFilter};
 use crate::tool_bar::ToolBar;
 use crate::track_list::{TrackList, ViewState as TrackListViewState};
@@ -49,6 +52,7 @@ pub fn run() -> glib::ExitCode {
         controller.restore_equalizer(state.equalizer_enabled, state.equalizer_gains_db);
     }
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
+    let library_stats = Arc::new(LibraryStatsStore::load());
 
     app.connect_startup(|_| {
         crate::style::install_css();
@@ -58,12 +62,14 @@ pub fn run() -> glib::ExitCode {
         let controller = Rc::clone(&controller);
         let main_bar_slot = Rc::clone(&main_bar_slot);
         let app_state = Rc::clone(&app_state);
+        let library_stats_for_activate = Arc::clone(&library_stats);
         app.connect_activate(move |app| {
             show_window(
                 app,
                 Rc::clone(&controller),
                 Rc::clone(&main_bar_slot),
                 Rc::clone(&app_state),
+                Arc::clone(&library_stats_for_activate),
             );
         });
     }
@@ -72,12 +78,14 @@ pub fn run() -> glib::ExitCode {
         let controller = Rc::clone(&controller);
         let main_bar_slot = Rc::clone(&main_bar_slot);
         let app_state = Rc::clone(&app_state);
+        let library_stats_for_open = Arc::clone(&library_stats);
         app.connect_open(move |app, files, _hint| {
             show_window(
                 app,
                 Rc::clone(&controller),
                 Rc::clone(&main_bar_slot),
                 Rc::clone(&app_state),
+                Arc::clone(&library_stats_for_open),
             );
 
             let Some(file) = files.first() else {
@@ -199,14 +207,17 @@ fn persist_app_state(
         state.sidebar_selected_initial = navigation.selected_initial;
         state.sidebar_expanded_artists = navigation.expanded_artists;
         state.sidebar_scroll_value = navigation.scroll_value;
+        state.sidebar_special_selection = navigation.selected_special;
         state.track_search_query = view.search_query;
-        state.track_filter_artist = view
-            .library_filter
+        let tag_filters = match &view.library_filter {
+            SidebarSelection::Tags(filters) => filters.as_slice(),
+            SidebarSelection::All | SidebarSelection::OrderedPaths(_) => &[],
+        };
+        state.track_filter_artist = tag_filters
             .iter()
             .find(|filter| filter.tag == AudioTag::AlbumArtist || filter.tag == AudioTag::Artist)
             .map(|filter| filter.value.clone());
-        state.track_filter_album = view
-            .library_filter
+        state.track_filter_album = tag_filters
             .iter()
             .find(|filter| filter.tag == AudioTag::Album)
             .map(|filter| filter.value.clone());
@@ -235,6 +246,7 @@ fn legacy_track_filters(artist: Option<String>, album: Option<String>) -> Vec<Ta
 fn start_library_scan(
     result: Arc<Mutex<Option<Vec<TrackInfo>>>>,
     progress: Arc<Mutex<ScanProgress>>,
+    library_stats: Arc<LibraryStatsStore>,
 ) {
     {
         let mut snapshot = progress
@@ -250,6 +262,7 @@ fn start_library_scan(
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             *progress = snapshot;
         });
+        library_stats.ensure_tracks(&tracks);
         let mut slot = result
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -273,6 +286,7 @@ fn show_window(
     controller: Rc<PlaybackController>,
     main_bar_slot: Rc<RefCell<Option<MainBar>>>,
     app_state: Rc<RefCell<AppState>>,
+    library_stats: Arc<LibraryStatsStore>,
 ) {
     if let Some(window) = app
         .windows()
@@ -487,6 +501,10 @@ fn show_window(
     });
 
     let sidebar_template_collection = Rc::new(RefCell::new(SidebarTemplateCollection::load()));
+    let initial_sidebar_view_id = sidebar_template_collection
+        .borrow()
+        .active_template_id()
+        .to_owned();
     let initial_sidebar_template = sidebar_template_collection
         .borrow()
         .active_template()
@@ -495,15 +513,25 @@ fn show_window(
     let side_bar = SideBar::new(
         {
             let track_list = track_list.clone();
-            move |filters| {
-                track_list.set_library_filter(filters);
+            move |selection| {
+                track_list.set_library_filter(selection);
             }
         },
         initial_ignore_articles_in_artist_sorting,
         initial_alphabet_search_enabled,
+        Arc::clone(&library_stats),
     );
-    if !side_bar.set_template(initial_sidebar_template) {
-        eprintln!("Quiet Player: не вдалося застосувати збережений шаблон SideBar.");
+    match initial_sidebar_view_id.as_str() {
+        "builtin-best" => {
+            side_bar.set_builtin_mode(SidebarMode::Best);
+        }
+        "builtin-new" => {
+            side_bar.set_builtin_mode(SidebarMode::New);
+        }
+        _ if !side_bar.set_template(initial_sidebar_template) => {
+            eprintln!("Quiet Player: не вдалося застосувати збережений шаблон SideBar.");
+        }
+        _ => {}
     }
 
     // quiet-player-alphabet-search-initial-title-visibility
@@ -516,6 +544,7 @@ fn show_window(
     let controller_for_info_title = Rc::clone(&controller);
     let track_list_for_info_title = track_list.clone();
     let side_bar_for_info_title = side_bar.clone();
+    let collection_for_info_title = Rc::clone(&sidebar_template_collection);
     let context_for_info_title = Rc::clone(&playback_library_context);
     main_bar.connect_title_clicked(move || {
         if controller_for_info_title.current_path().is_none() {
@@ -523,6 +552,18 @@ fn show_window(
         }
         if let Some(context) = context_for_info_title.borrow().clone() {
             side_bar_for_info_title.restore_navigation_state(&context.side_bar);
+            let restored_view_id = side_bar_for_info_title.active_view_id();
+            let save_result = {
+                let mut collection = collection_for_info_title.borrow_mut();
+                if collection.set_active_template(&restored_view_id) {
+                    collection.save()
+                } else {
+                    Ok(())
+                }
+            };
+            if let Err(error) = save_result {
+                eprintln!("Quiet Player: не вдалося зберегти відновлений режим SideBar: {error}");
+            }
             track_list_for_info_title.restore_view_state(&context.track_list);
             context.track_list.search_query
         } else {
@@ -561,30 +602,55 @@ fn show_window(
     // Restore the saved navigation only after the initial library scan has populated both views.
     let pending_library_view_restore = Rc::new(RefCell::new({
         let state = app_state.borrow();
-        state.library_view_saved.then(|| PlaybackLibraryContext {
-            side_bar: SideBarNavigationState::from_legacy(
+        let active_view_id = sidebar_template_collection
+            .borrow()
+            .active_template_id()
+            .to_owned();
+        state.library_view_saved.then(|| {
+            let mut navigation = SideBarNavigationState::from_legacy(
                 state.sidebar_selected_artist.clone(),
                 state.sidebar_selected_album.clone(),
                 state.sidebar_selected_initial.clone(),
                 state.sidebar_expanded_artists.clone(),
                 state.sidebar_scroll_value,
-            ),
-            track_list: TrackListViewState {
-                search_query: state.track_search_query.clone(),
-                library_filter: legacy_track_filters(
-                    state.track_filter_artist.clone(),
-                    state.track_filter_album.clone(),
-                ),
-                vertical_scroll: state.track_vertical_scroll,
-                horizontal_scroll: state.track_horizontal_scroll,
-            },
+            );
+            navigation.mode = match active_view_id.as_str() {
+                "builtin-best" => SidebarMode::Best,
+                "builtin-new" => SidebarMode::New,
+                _ => SidebarMode::Template,
+            };
+            navigation.selected_special =
+                state.sidebar_special_selection.filter(|index| *index < 4);
+            PlaybackLibraryContext {
+                side_bar: navigation,
+                track_list: TrackListViewState {
+                    search_query: state.track_search_query.clone(),
+                    library_filter: if matches!(
+                        active_view_id.as_str(),
+                        "builtin-best" | "builtin-new"
+                    ) {
+                        SidebarSelection::All
+                    } else {
+                        SidebarSelection::Tags(legacy_track_filters(
+                            state.track_filter_artist.clone(),
+                            state.track_filter_album.clone(),
+                        ))
+                    },
+                    vertical_scroll: state.track_vertical_scroll,
+                    horizontal_scroll: state.track_horizontal_scroll,
+                },
+            }
         })
     }));
 
     let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
     let scan_progress = Arc::new(Mutex::new(ScanProgress::default()));
     // None means the initial scan or a requested rescan has not finished yet.
-    start_library_scan(Arc::clone(&pending_tracks), Arc::clone(&scan_progress));
+    start_library_scan(
+        Arc::clone(&pending_tracks),
+        Arc::clone(&scan_progress),
+        Arc::clone(&library_stats),
+    );
 
     let track_list_for_settings = track_list.clone();
     let app_state_for_settings = Rc::clone(&app_state);
@@ -598,12 +664,20 @@ fn show_window(
     let side_bar_for_template_changes = side_bar.clone();
     let collection_for_template_changes = Rc::clone(&sidebar_template_collection);
     let on_sidebar_templates_changed: Rc<dyn Fn()> = Rc::new(move || {
-        let active_template = collection_for_template_changes
-            .borrow()
-            .active_template()
-            .clone();
-        if !side_bar_for_template_changes.set_template(active_template) {
-            eprintln!("Quiet Player: не вдалося застосувати активний шаблон SideBar.");
+        let (active_id, active_template) = {
+            let collection = collection_for_template_changes.borrow();
+            (
+                collection.active_template_id().to_owned(),
+                collection.active_template().clone(),
+            )
+        };
+        let applied = match active_id.as_str() {
+            "builtin-best" => side_bar_for_template_changes.set_builtin_mode(SidebarMode::Best),
+            "builtin-new" => side_bar_for_template_changes.set_builtin_mode(SidebarMode::New),
+            _ => side_bar_for_template_changes.set_template(active_template),
+        };
+        if !applied {
+            eprintln!("Quiet Player: не вдалося застосувати активний режим SideBar.");
         }
     });
     let settings_window = SettingsWindow::new(
@@ -773,10 +847,7 @@ fn show_window(
     sidebar_template_menu_button.add_css_class("quiet-player-settings-button");
     sidebar_template_menu_button.set_valign(gtk::Align::Center);
     sidebar_template_menu_button.set_margin_end(4);
-    crate::tooltips::set_tooltip_text(
-        &sidebar_template_menu_button,
-        Some("Вибрати шаблон дерева SideBar"),
-    );
+    crate::tooltips::set_tooltip_text(&sidebar_template_menu_button, Some("Вибрати режим SideBar"));
 
     let template_popover = gtk::Popover::new();
     template_popover.set_has_arrow(true);
@@ -805,16 +876,35 @@ fn show_window(
                 collection.active_template_id().to_owned(),
             )
         };
+        let mut options = Vec::<(String, String)>::new();
+        if let Some(default_template) = templates
+            .iter()
+            .find(|item| item.id == "builtin-artist-album")
+        {
+            options.push((default_template.id.clone(), default_template.name.clone()));
+        }
+        options.push(("builtin-best".to_owned(), "Найкраще".to_owned()));
+        options.push(("builtin-new".to_owned(), "Нове".to_owned()));
+        options.extend(
+            templates
+                .into_iter()
+                .filter(|template| template.id != "builtin-artist-album")
+                .map(|template| (template.id, template.name)),
+        );
         let mut first_radio: Option<gtk::CheckButton> = None;
-        for template in templates {
-            let radio = gtk::CheckButton::with_label(&template.name);
+        for (index, (template_id, template_name)) in options.into_iter().enumerate() {
+            if index == 3 {
+                template_menu_box_for_show
+                    .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            }
+            let radio = gtk::CheckButton::with_label(&template_name);
             if let Some(first) = first_radio.as_ref() {
                 radio.set_group(Some(first));
             } else {
                 first_radio = Some(radio.clone());
             }
-            radio.set_active(template.id == active_id);
-            let template_id = template.id.clone();
+            radio.set_active(template_id == active_id);
+            let template_id = template_id.clone();
             let collection_for_select = Rc::clone(&collection_for_menu);
             let changed_for_select = Rc::clone(&changed_for_menu);
             let popover_for_select = template_popover_for_show.clone();
@@ -947,6 +1037,7 @@ fn show_window(
     let playback_queue_ready_for_scan = Rc::clone(&playback_queue_ready);
     let queue_order_revision_for_scan = Rc::clone(&queue_order_revision);
     let controller_for_scan = Rc::clone(&controller);
+    let library_stats_for_scan = Arc::clone(&library_stats);
     let mut last_sources_modified = library_sources_modified();
     let mut scan_in_progress = true;
     let mut rescan_requested = false;
@@ -981,6 +1072,7 @@ fn show_window(
                 start_library_scan(
                     Arc::clone(&pending_tracks_for_scan),
                     Arc::clone(&scan_progress_for_scan),
+                    Arc::clone(&library_stats_for_scan),
                 );
             } else {
                 if let Some(context) = pending_library_view_restore_for_scan.borrow_mut().take() {
@@ -1014,6 +1106,7 @@ fn show_window(
                 start_library_scan(
                     Arc::clone(&pending_tracks_for_scan),
                     Arc::clone(&scan_progress_for_scan),
+                    Arc::clone(&library_stats_for_scan),
                 );
             }
         }
@@ -1031,6 +1124,9 @@ fn show_window(
     let queue_order_revision_for_timer = Rc::clone(&queue_order_revision);
     let main_bar_slot_for_timer = Rc::clone(&main_bar_slot);
     let mpris_for_timer = mpris_server.clone();
+    let library_stats_for_timer = Arc::clone(&library_stats);
+    let side_bar_for_stats_timer = side_bar.clone();
+    let mut playback_count_tracker = PlaybackCountTracker::default();
     glib::timeout_add_local(Duration::from_millis(150), move || {
         if weak_window.upgrade().is_none() {
             return glib::ControlFlow::Break;
@@ -1039,6 +1135,21 @@ fn show_window(
         bar_for_timer.update(&snapshot);
         let current_path = controller_for_timer.current_path();
         track_list_for_timer.set_current_track(current_path.as_deref());
+        if playback_count_tracker.should_record(
+            current_path.as_deref(),
+            snapshot.is_playing,
+            snapshot.position,
+            snapshot.duration,
+        ) {
+            if let Some(path) = current_path.as_deref() {
+                match library_stats_for_timer.record_play(path) {
+                    Ok(_) => side_bar_for_stats_timer.refresh_library_stats(),
+                    Err(error) => {
+                        eprintln!("Quiet Player: не вдалося оновити кількість відтворень: {error}")
+                    }
+                }
+            }
+        }
 
         {
             let current_revision = track_list_for_timer.order_revision();

@@ -39,6 +39,7 @@ pub struct AppState {
     pub sidebar_selected_initial: Option<String>,
     pub sidebar_expanded_artists: HashSet<String>,
     pub sidebar_scroll_value: f64,
+    pub sidebar_special_selection: Option<usize>,
     pub track_search_query: String,
     pub track_filter_artist: Option<String>,
     pub track_filter_album: Option<String>,
@@ -70,6 +71,7 @@ impl Default for AppState {
             sidebar_selected_initial: None,
             sidebar_expanded_artists: HashSet::new(),
             sidebar_scroll_value: 0.0,
+            sidebar_special_selection: None,
             track_search_query: String::new(),
             track_filter_artist: None,
             track_filter_album: None,
@@ -167,6 +169,10 @@ impl AppState {
             sidebar_scroll_value: parse_nonnegative_f64(
                 values.get("sidebar_scroll_value").copied(),
             ),
+            sidebar_special_selection: values
+                .get("sidebar_special_selection")
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|index| *index < 4),
             track_search_query: values
                 .get("track_search_query_hex")
                 .and_then(|value| decode_text(value))
@@ -255,6 +261,9 @@ impl AppState {
         let track_filter_album_hex = encode_optional_text(self.track_filter_album.as_deref());
         let sidebar_scroll_value =
             format!("{:.2}", sanitize_scroll_value(self.sidebar_scroll_value));
+        let sidebar_special_selection = self
+            .sidebar_special_selection
+            .map_or_else(|| "-".to_owned(), |index| index.to_string());
         let track_vertical_scroll =
             format!("{:.2}", sanitize_scroll_value(self.track_vertical_scroll));
         let track_horizontal_scroll =
@@ -266,7 +275,7 @@ impl AppState {
             .collect::<Vec<_>>()
             .join(",");
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\nsidebar_special_selection={sidebar_special_selection}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,

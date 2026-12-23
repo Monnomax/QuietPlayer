@@ -12,6 +12,7 @@ use adw::prelude::*;
 
 use crate::app_state::SortState;
 use crate::media::library::TrackInfo;
+use crate::side_bar::SidebarSelection;
 use crate::sidebar_template::TagFilter;
 use column_header::ColumnHeader;
 pub(crate) use columns::{artist_initial_for_sort, compare_artist_names_for_sort};
@@ -23,7 +24,7 @@ const ROW_FILLER_CAPACITY: usize = 128;
 #[derive(Clone, Debug)]
 pub struct ViewState {
     pub search_query: String,
-    pub library_filter: Vec<TagFilter>,
+    pub library_filter: SidebarSelection,
     pub vertical_scroll: f64,
     pub horizontal_scroll: f64,
 }
@@ -43,7 +44,7 @@ pub struct TrackList {
     empty_hint: gtk::Label,
     tracks: Rc<RefCell<Vec<TrackInfo>>>,
     search_query: Rc<RefCell<String>>,
-    library_filter: Rc<RefCell<Vec<TagFilter>>>,
+    library_filter: Rc<RefCell<SidebarSelection>>,
     scanning: Rc<Cell<bool>>,
     current_track_path: Rc<RefCell<Option<PathBuf>>>,
     visible_columns: Rc<RefCell<Vec<String>>>,
@@ -77,7 +78,7 @@ impl TrackList {
         let on_track_activated: Rc<dyn Fn(PathBuf, ViewState)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
         let search_query = Rc::new(RefCell::new(String::new()));
-        let library_filter = Rc::new(RefCell::new(Vec::<TagFilter>::new()));
+        let library_filter = Rc::new(RefCell::new(SidebarSelection::All));
         let scanning = Rc::new(Cell::new(false));
         let current_track_path = Rc::new(RefCell::new(None::<PathBuf>));
         let pending_reveal_path = Rc::new(RefCell::new(None::<PathBuf>));
@@ -621,18 +622,23 @@ impl TrackList {
         self.update_empty_hint(tracks.len(), visible_count);
     }
 
-    pub fn set_library_filter(&self, filters: Vec<TagFilter>) {
-        let filter = filters
-            .into_iter()
-            .map(|mut filter| {
-                filter.value = filter.value.trim().to_owned();
-                filter
-            })
-            .collect::<Vec<_>>();
-        if *self.library_filter.borrow() == filter {
+    pub fn set_library_filter(&self, selection: SidebarSelection) {
+        let selection = match selection {
+            SidebarSelection::Tags(filters) => SidebarSelection::Tags(
+                filters
+                    .into_iter()
+                    .map(|mut filter| {
+                        filter.value = filter.value.trim().to_owned();
+                        filter
+                    })
+                    .collect(),
+            ),
+            other => other,
+        };
+        if *self.library_filter.borrow() == selection {
             return;
         }
-        *self.library_filter.borrow_mut() = filter.clone();
+        *self.library_filter.borrow_mut() = selection.clone();
 
         if self.scanning.get() {
             return;
@@ -645,7 +651,7 @@ impl TrackList {
             &self.visible_track_indices,
             tracks.as_slice(),
             &query,
-            &filter,
+            &selection,
         );
         update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(tracks.len(), visible_count);
@@ -655,7 +661,7 @@ impl TrackList {
     /// If the library scan is still running, the target is applied when it completes.
     pub fn reveal_track(&self, path: &Path) {
         *self.search_query.borrow_mut() = String::new();
-        self.library_filter.borrow_mut().clear();
+        *self.library_filter.borrow_mut() = SidebarSelection::All;
 
         if self.scanning.get() {
             *self.pending_reveal_path.borrow_mut() = Some(path.to_path_buf());
@@ -668,7 +674,7 @@ impl TrackList {
             &self.visible_track_indices,
             tracks.as_slice(),
             "",
-            &[],
+            &SidebarSelection::All,
         );
         update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(tracks.len(), visible_count);
@@ -717,10 +723,12 @@ impl TrackList {
     /// Restores the library view that was active when the current playback began.
     pub fn restore_view_state(&self, view: &ViewState) {
         *self.search_query.borrow_mut() = view.search_query.clone();
-        *self.library_filter.borrow_mut() = view.library_filter.clone();
+        let library_filter = self.library_filter.borrow().clone();
 
         if self.scanning.get() {
-            *self.pending_view_restore.borrow_mut() = Some(view.clone());
+            let mut pending = view.clone();
+            pending.library_filter = library_filter;
+            *self.pending_view_restore.borrow_mut() = Some(pending);
             return;
         }
 
@@ -730,7 +738,7 @@ impl TrackList {
             &self.visible_track_indices,
             tracks.as_slice(),
             &view.search_query,
-            &view.library_filter,
+            &library_filter,
         );
         update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(tracks.len(), visible_count);
@@ -775,7 +783,7 @@ impl TrackList {
                 .set_text("У доданих теках не знайдено аудіофайлів");
             self.empty_hint.set_visible(true);
         } else if visible_count == 0 {
-            if !self.library_filter.borrow().is_empty() {
+            if !matches!(&*self.library_filter.borrow(), SidebarSelection::All) {
                 self.empty_hint
                     .set_text("У вибраному розділі нічого не знайдено");
             } else {
@@ -1144,16 +1152,36 @@ fn render_track_rows(
     visible_track_indices: &Rc<RefCell<Vec<usize>>>,
     tracks: &[TrackInfo],
     search_query: &str,
-    library_filter: &[TagFilter],
+    library_filter: &SidebarSelection,
 ) -> usize {
     let terms = search_terms(search_query);
-    let indices: Vec<usize> = tracks
-        .iter()
-        .enumerate()
-        .filter(|(_, track)| track_matches_library_filter(track, library_filter))
-        .filter(|(_, track)| track_matches_terms(track, &terms))
-        .map(|(index, _)| index)
-        .collect();
+    let indices: Vec<usize> = match library_filter {
+        SidebarSelection::All => tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| track_matches_terms(track, &terms))
+            .map(|(index, _)| index)
+            .collect(),
+        SidebarSelection::Tags(filters) => tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| track_matches_library_filter(track, filters))
+            .filter(|(_, track)| track_matches_terms(track, &terms))
+            .map(|(index, _)| index)
+            .collect(),
+        SidebarSelection::OrderedPaths(paths) => {
+            let by_path: HashMap<PathBuf, usize> = tracks
+                .iter()
+                .enumerate()
+                .map(|(index, track)| (track.path.clone(), index))
+                .collect();
+            paths
+                .iter()
+                .filter_map(|path| by_path.get(path).copied())
+                .filter(|index| track_matches_terms(&tracks[*index], &terms))
+                .collect()
+        }
+    };
 
     // Store the backing indices before notifying GListModel. GTK can bind
     // visible list items synchronously in response to the splice operation.

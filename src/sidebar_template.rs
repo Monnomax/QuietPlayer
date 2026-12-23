@@ -310,6 +310,8 @@ impl Default for SidebarTemplate {
 
 const TEMPLATE_FILE_VERSION: u64 = 1;
 const BUILTIN_TEMPLATE_ID: &str = "builtin-artist-album";
+const BUILTIN_BEST_ID: &str = "builtin-best";
+const BUILTIN_NEW_ID: &str = "builtin-new";
 
 /// The complete persisted template set and the template selected for the next launch.
 #[derive(Clone, Debug)]
@@ -371,7 +373,8 @@ impl SidebarTemplateCollection {
     }
 
     pub fn set_active_template(&mut self, id: &str) -> bool {
-        if !self.templates.iter().any(|template| template.id == id) {
+        let is_builtin_view = matches!(id, BUILTIN_TEMPLATE_ID | BUILTIN_BEST_ID | BUILTIN_NEW_ID);
+        if !is_builtin_view && !self.templates.iter().any(|template| template.id == id) {
             return false;
         }
         self.active_template_id = id.to_owned();
@@ -381,6 +384,8 @@ impl SidebarTemplateCollection {
     /// Add a user template. IDs are stable and must be unique; the built-in ID is reserved.
     pub fn add_template(&mut self, template: SidebarTemplate) -> bool {
         if template.id == BUILTIN_TEMPLATE_ID
+            || template.id == BUILTIN_BEST_ID
+            || template.id == BUILTIN_NEW_ID
             || !template.validate()
             || self.templates.iter().any(|item| item.id == template.id)
         {
@@ -392,7 +397,11 @@ impl SidebarTemplateCollection {
 
     /// Replace an existing user template without changing its stable ID.
     pub fn replace_template(&mut self, template: SidebarTemplate) -> bool {
-        if template.id == BUILTIN_TEMPLATE_ID || !template.validate() {
+        if template.id == BUILTIN_TEMPLATE_ID
+            || template.id == BUILTIN_BEST_ID
+            || template.id == BUILTIN_NEW_ID
+            || !template.validate()
+        {
             return false;
         }
         let Some(index) = self
@@ -635,6 +644,25 @@ mod tests {
             AudioTag::AlbumArtist
         );
         assert_eq!(restored.active_template().levels[2].tag, AudioTag::Album);
+    }
+
+    #[test]
+    fn builtin_best_and_new_views_are_selectable_but_not_editable_templates() {
+        let mut collection = SidebarTemplateCollection::default();
+        assert!(collection.set_active_template("builtin-best"));
+        assert_eq!(collection.active_template_id(), "builtin-best");
+        assert!(collection.set_active_template("builtin-new"));
+        assert_eq!(collection.active_template_id(), "builtin-new");
+        let reserved = SidebarTemplate {
+            id: "builtin-best".to_owned(),
+            name: "Найкраще".to_owned(),
+            levels: vec![super::SidebarLevel::new(
+                AudioTag::Genre,
+                SortDirection::Ascending,
+            )],
+        };
+        assert!(!collection.add_template(reserved.clone()));
+        assert!(!collection.replace_template(reserved));
     }
 
     #[test]

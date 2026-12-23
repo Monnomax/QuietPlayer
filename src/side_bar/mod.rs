@@ -2,16 +2,37 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
 
 use crate::media::library::TrackInfo;
+use crate::media::library_stats::{LibraryStatsStore, TrackStats};
 use crate::sidebar_template::{AudioTag, SidebarLevel, SidebarTemplate, SortDirection, TagFilter};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SidebarMode {
+    #[default]
+    Template,
+    Best,
+    New,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum SidebarSelection {
+    #[default]
+    All,
+    Tags(Vec<TagFilter>),
+    OrderedPaths(Vec<PathBuf>),
+}
 
 #[derive(Clone, Default)]
 struct SidebarState {
+    mode: SidebarMode,
+    selected_special: Option<usize>,
     roots: Vec<SidebarNode>,
     selected_path: Vec<TagFilter>,
     selected_initial: Option<String>,
@@ -31,6 +52,8 @@ pub struct NavigationState {
     pub scroll_value: f64,
     pub(crate) selected_path: Vec<TagFilter>,
     pub(crate) expanded_paths: HashSet<String>,
+    pub(crate) mode: SidebarMode,
+    pub(crate) selected_special: Option<usize>,
 }
 
 impl NavigationState {
@@ -49,6 +72,8 @@ impl NavigationState {
             scroll_value,
             selected_path: Vec::new(),
             expanded_paths: HashSet::new(),
+            mode: SidebarMode::Template,
+            selected_special: None,
         }
     }
 }
@@ -70,8 +95,9 @@ pub struct SideBar {
     state: Rc<RefCell<SidebarState>>,
     tracks: Rc<RefCell<Vec<TrackInfo>>>,
     template: Rc<RefCell<SidebarTemplate>>,
-    on_filter_changed: Rc<dyn Fn(Vec<TagFilter>)>,
+    on_filter_changed: Rc<dyn Fn(SidebarSelection)>,
     ignore_articles_in_artist_sorting: Rc<Cell<bool>>,
+    library_stats: Arc<LibraryStatsStore>,
 }
 
 impl SideBar {
@@ -79,9 +105,10 @@ impl SideBar {
         on_filter_changed: F,
         ignore_articles_in_artist_sorting: bool,
         alphabet_search_enabled: bool,
+        library_stats: Arc<LibraryStatsStore>,
     ) -> Self
     where
-        F: Fn(Vec<TagFilter>) + 'static,
+        F: Fn(SidebarSelection) + 'static,
     {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_size_request(300, -1);
@@ -139,6 +166,7 @@ impl SideBar {
             ignore_articles_in_artist_sorting: Rc::new(Cell::new(
                 ignore_articles_in_artist_sorting,
             )),
+            library_stats,
         };
         side_bar.rebuild();
         side_bar
@@ -160,21 +188,53 @@ impl SideBar {
         if !template.validate() {
             return false;
         }
-        if *self.template.borrow() == template {
+        let already_active = self.state.borrow().mode == SidebarMode::Template
+            && *self.template.borrow() == template;
+        if already_active {
             return true;
         }
         *self.template.borrow_mut() = template;
         {
             let mut state = self.state.borrow_mut();
+            state.mode = SidebarMode::Template;
+            state.selected_special = None;
             state.selected_path.clear();
             state.selected_initial = None;
             state.expanded_paths.clear();
             state.expanded_artists.clear();
         }
         self.rebuild_tree();
+        self.update_title_visibility();
         self.rebuild();
-        (self.on_filter_changed)(Vec::new());
+        (self.on_filter_changed)(SidebarSelection::All);
         true
+    }
+
+    pub fn set_builtin_mode(&self, mode: SidebarMode) -> bool {
+        if mode == SidebarMode::Template {
+            return false;
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.mode = mode;
+            state.selected_special = None;
+            state.selected_path.clear();
+            state.selected_initial = None;
+            state.expanded_paths.clear();
+            state.expanded_artists.clear();
+        }
+        self.update_title_visibility();
+        self.rebuild();
+        (self.on_filter_changed)(SidebarSelection::All);
+        true
+    }
+
+    pub fn active_view_id(&self) -> String {
+        match self.state.borrow().mode {
+            SidebarMode::Template => self.template.borrow().id.clone(),
+            SidebarMode::Best => "builtin-best".to_owned(),
+            SidebarMode::New => "builtin-new".to_owned(),
+        }
     }
 
     pub fn set_ignore_articles_in_artist_sorting(&self, enabled: bool) {
@@ -199,21 +259,14 @@ impl SideBar {
     }
 
     pub fn set_alphabet_search_enabled(&self, enabled: bool) {
-        let mut child = self.root.first_child();
-        while let Some(widget) = child {
-            let next = widget.next_sibling();
-            if widget.has_css_class("quiet-player-sidebar-title") {
-                widget.set_visible(!enabled);
-                break;
-            }
-            child = next;
-        }
-
         if self.alphabet_search_enabled.replace(enabled) != enabled {
             if !enabled {
                 self.state.borrow_mut().selected_initial = None;
             }
+            self.update_title_visibility();
             self.rebuild();
+        } else {
+            self.update_title_visibility();
         }
     }
 
@@ -238,6 +291,8 @@ impl SideBar {
             scroll_value: self.scrolled.vadjustment().value(),
             selected_path: state.selected_path.clone(),
             expanded_paths: state.expanded_paths.clone(),
+            mode: state.mode,
+            selected_special: state.selected_special,
         }
     }
 
@@ -271,9 +326,12 @@ impl SideBar {
             state.selected_initial = navigation.selected_initial.clone();
             state.expanded_paths = expanded_paths;
             state.expanded_artists = navigation.expanded_artists.clone();
+            state.mode = navigation.mode;
+            state.selected_special = navigation.selected_special;
         }
+        self.update_title_visibility();
         self.rebuild();
-        (self.on_filter_changed)(selected_path);
+        self.emit_current_selection();
 
         let adjustment = self.scrolled.vadjustment();
         let requested_value = navigation.scroll_value;
@@ -294,40 +352,49 @@ impl SideBar {
     pub fn clear_all_selections(&self) {
         let changed = {
             let mut state = self.state.borrow_mut();
-            let changed = !state.selected_path.is_empty() || state.selected_initial.is_some();
+            let changed = !state.selected_path.is_empty()
+                || state.selected_initial.is_some()
+                || state.selected_special.is_some();
             state.selected_path.clear();
             state.selected_initial = None;
+            state.selected_special = None;
             changed
         };
         if changed {
             self.rebuild();
         }
-        (self.on_filter_changed)(Vec::new());
+        (self.on_filter_changed)(SidebarSelection::All);
     }
 
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
         *self.tracks.borrow_mut() = tracks.to_vec();
         self.rebuild_tree();
 
-        let selected_path = self.state.borrow().selected_path.clone();
-        let selection_exists =
-            selected_path.is_empty() || find_node(&self.state.borrow().roots, &selected_path);
-        if !selection_exists {
-            self.state.borrow_mut().selected_path.clear();
-            (self.on_filter_changed)(Vec::new());
-        }
+        let mode = self.state.borrow().mode;
+        if mode == SidebarMode::Template {
+            let selected_path = self.state.borrow().selected_path.clone();
+            let selection_exists =
+                selected_path.is_empty() || find_node(&self.state.borrow().roots, &selected_path);
+            if !selection_exists {
+                self.state.borrow_mut().selected_path.clear();
+                (self.on_filter_changed)(SidebarSelection::All);
+            }
 
-        let initial = self.state.borrow().selected_initial.clone();
-        if let Some(initial) = initial.as_deref().filter(|value| *value != "*") {
-            let tag = self.template.borrow().levels[0].tag;
-            let ignore = self.ignore_articles_in_artist_sorting.get() && tag.is_artist_name();
-            if !self.state.borrow().roots.iter().any(|node| {
-                initial_for_value(tag, &node.filter.value, ignore).as_deref() == Some(initial)
-            }) {
-                self.state.borrow_mut().selected_initial = None;
+            let initial = self.state.borrow().selected_initial.clone();
+            if let Some(initial) = initial.as_deref().filter(|value| *value != "*") {
+                let tag = self.template.borrow().levels[0].tag;
+                let ignore = self.ignore_articles_in_artist_sorting.get() && tag.is_artist_name();
+                if !self.state.borrow().roots.iter().any(|node| {
+                    initial_for_value(tag, &node.filter.value, ignore).as_deref() == Some(initial)
+                }) {
+                    self.state.borrow_mut().selected_initial = None;
+                }
             }
         }
         self.rebuild();
+        if mode != SidebarMode::Template {
+            self.emit_current_selection();
+        }
     }
 
     fn rebuild_tree(&self) {
@@ -340,17 +407,82 @@ impl SideBar {
     }
 
     fn rebuild(&self) {
-        let template = self.template.borrow().clone();
-        let ignore = self.ignore_articles_in_artist_sorting.get();
-        rebuild_views(
-            &self.content,
-            &self.alphabet_search,
-            &self.state,
-            &self.on_filter_changed,
-            &template,
-            ignore,
-            self.alphabet_search_enabled.get(),
-        );
+        let mode = self.state.borrow().mode;
+        if mode == SidebarMode::Template {
+            let template = self.template.borrow().clone();
+            let ignore = self.ignore_articles_in_artist_sorting.get();
+            rebuild_views(
+                &self.content,
+                &self.alphabet_search,
+                &self.state,
+                &self.on_filter_changed,
+                &template,
+                ignore,
+                self.alphabet_search_enabled.get(),
+            );
+        } else {
+            rebuild_special_content(
+                &self.content,
+                &self.alphabet_search,
+                &self.state,
+                &self.tracks,
+                &self.library_stats,
+                &self.on_filter_changed,
+                mode,
+            );
+        }
+    }
+
+    fn emit_current_selection(&self) {
+        let state = self.state.borrow();
+        match state.mode {
+            SidebarMode::Template => {
+                if state.selected_path.is_empty() {
+                    (self.on_filter_changed)(SidebarSelection::All);
+                } else {
+                    (self.on_filter_changed)(SidebarSelection::Tags(state.selected_path.clone()));
+                }
+            }
+            mode => {
+                if let Some(index) = state.selected_special {
+                    let tracks = self.tracks.borrow();
+                    let stats = self.library_stats.snapshot();
+                    let paths = ordered_special_paths(mode, index, &tracks, &stats);
+                    (self.on_filter_changed)(SidebarSelection::OrderedPaths(paths));
+                } else {
+                    (self.on_filter_changed)(SidebarSelection::All);
+                }
+            }
+        }
+    }
+
+    pub fn refresh_library_stats(&self) {
+        if self.state.borrow().mode == SidebarMode::Template {
+            return;
+        }
+        self.rebuild();
+        self.emit_current_selection();
+    }
+
+    fn update_title_visibility(&self) {
+        let mode = self.state.borrow().mode;
+        let hide_title = mode == SidebarMode::Template
+            && self.alphabet_search_enabled.get()
+            && self
+                .template
+                .borrow()
+                .levels
+                .first()
+                .is_some_and(|level| level.tag.supports_alphabet_search());
+        let mut child = self.root.first_child();
+        while let Some(widget) = child {
+            let next = widget.next_sibling();
+            if widget.has_css_class("quiet-player-sidebar-title") {
+                widget.set_visible(!hide_title);
+                break;
+            }
+            child = next;
+        }
     }
 }
 
@@ -441,7 +573,7 @@ fn rebuild_views(
     content: &gtk::Box,
     alphabet_search: &gtk::FlowBox,
     state: &Rc<RefCell<SidebarState>>,
-    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    on_filter_changed: &Rc<dyn Fn(SidebarSelection)>,
     template: &SidebarTemplate,
     ignore_articles_in_artist_sorting: bool,
     alphabet_search_enabled: bool,
@@ -470,7 +602,7 @@ fn rebuild_content(
     content: &gtk::Box,
     alphabet_search: &gtk::FlowBox,
     state: &Rc<RefCell<SidebarState>>,
-    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    on_filter_changed: &Rc<dyn Fn(SidebarSelection)>,
     template: &SidebarTemplate,
     ignore_articles_in_artist_sorting: bool,
     alphabet_search_enabled: bool,
@@ -511,7 +643,7 @@ fn rebuild_content(
             state.selected_path.clear();
             state.selected_initial = None;
         }
-        callback_for_all(Vec::new());
+        callback_for_all(SidebarSelection::All);
         if let (Some(content), Some(alphabet)) =
             (content_for_all.upgrade(), alphabet_for_all.upgrade())
         {
@@ -561,7 +693,7 @@ fn append_tree_nodes(
     selected_initial: Option<&str>,
     expanded_paths: &HashSet<String>,
     state: &Rc<RefCell<SidebarState>>,
-    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    on_filter_changed: &Rc<dyn Fn(SidebarSelection)>,
     template: &SidebarTemplate,
     ignore_articles_in_artist_sorting: bool,
     alphabet_search_enabled: bool,
@@ -604,7 +736,7 @@ fn append_tree_nodes(
         let click_path = current_path.clone();
         button.connect_clicked(move |_| {
             state_for_item.borrow_mut().selected_path = click_path.clone();
-            callback_for_item(click_path.clone());
+            callback_for_item(SidebarSelection::Tags(click_path.clone()));
             if let (Some(content), Some(alphabet)) =
                 (content_for_item.upgrade(), alphabet_for_item.upgrade())
             {
@@ -688,6 +820,138 @@ fn append_tree_nodes(
             );
         }
         parent_path.pop();
+    }
+}
+
+fn ordered_special_paths(
+    mode: SidebarMode,
+    index: usize,
+    tracks: &[TrackInfo],
+    stats: &HashMap<PathBuf, TrackStats>,
+) -> Vec<PathBuf> {
+    match mode {
+        SidebarMode::Template => Vec::new(),
+        SidebarMode::Best => {
+            let limits = [10_usize, 20, 50, 100];
+            let Some(limit) = limits.get(index).copied() else {
+                return Vec::new();
+            };
+            let mut ranked: Vec<_> = tracks
+                .iter()
+                .filter_map(|track| {
+                    let count = stats
+                        .get(&track.path)
+                        .map(|value| value.play_count)
+                        .unwrap_or(0);
+                    (count > 0).then_some((track, count))
+                })
+                .collect();
+            ranked.sort_by(|(left, left_count), (right, right_count)| {
+                right_count
+                    .cmp(left_count)
+                    .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            ranked
+                .into_iter()
+                .take(limit)
+                .map(|(track, _)| track.path.clone())
+                .collect()
+        }
+        SidebarMode::New => {
+            let windows = [10_u64, 20, 50, 100];
+            let Some(days) = windows.get(index).copied() else {
+                return Vec::new();
+            };
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let cutoff = now.saturating_sub(days.saturating_mul(86_400));
+            let mut recent: Vec<_> = tracks
+                .iter()
+                .filter_map(|track| {
+                    let added = stats.get(&track.path)?.added_at_unix;
+                    (added >= cutoff).then_some((track, added))
+                })
+                .collect();
+            recent.sort_by(|(left, left_added), (right, right_added)| {
+                right_added
+                    .cmp(left_added)
+                    .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            recent
+                .into_iter()
+                .map(|(track, _)| track.path.clone())
+                .collect()
+        }
+    }
+}
+
+fn rebuild_special_content(
+    content: &gtk::Box,
+    alphabet_search: &gtk::FlowBox,
+    state: &Rc<RefCell<SidebarState>>,
+    tracks: &Rc<RefCell<Vec<TrackInfo>>>,
+    library_stats: &Arc<LibraryStatsStore>,
+    on_filter_changed: &Rc<dyn Fn(SidebarSelection)>,
+    mode: SidebarMode,
+) {
+    while let Some(child) = content.first_child() {
+        content.remove(&child);
+    }
+    alphabet_search.set_visible(false);
+
+    let labels: [&str; 4] = match mode {
+        SidebarMode::Best => ["Топ 10", "Топ 20", "Топ 50", "Топ 100"],
+        SidebarMode::New => [
+            "За останні 10 днів",
+            "За останні 20 днів",
+            "За останні 50 днів",
+            "За останні 100 днів",
+        ],
+        SidebarMode::Template => return,
+    };
+    let selected = state.borrow().selected_special;
+
+    for (index, label) in labels.iter().enumerate() {
+        let row = sidebar_row(index);
+        row.add_css_class("quiet-player-sidebar-artist-row");
+        if selected == Some(index) {
+            row.add_css_class("quiet-player-sidebar-item-selected");
+        }
+        let button = sidebar_item_button(label, 0);
+        button.set_hexpand(true);
+        let state_for_select = Rc::clone(state);
+        let tracks_for_select = Rc::clone(tracks);
+        let stats_for_select = Arc::clone(library_stats);
+        let callback_for_select = Rc::clone(on_filter_changed);
+        let content_for_select = content.downgrade();
+        let alphabet_for_select = alphabet_search.downgrade();
+        let label_mode = mode;
+        button.connect_clicked(move |_| {
+            state_for_select.borrow_mut().selected_special = Some(index);
+            let track_snapshot = tracks_for_select.borrow();
+            let stats_snapshot = stats_for_select.snapshot();
+            let paths = ordered_special_paths(label_mode, index, &track_snapshot, &stats_snapshot);
+            callback_for_select(SidebarSelection::OrderedPaths(paths));
+            if let (Some(content), Some(alphabet)) =
+                (content_for_select.upgrade(), alphabet_for_select.upgrade())
+            {
+                rebuild_special_content(
+                    &content,
+                    &alphabet,
+                    &state_for_select,
+                    &tracks_for_select,
+                    &stats_for_select,
+                    &callback_for_select,
+                    label_mode,
+                );
+            }
+        });
+        row.append(&button);
+        content.append(&row);
     }
 }
 
@@ -776,7 +1040,7 @@ fn rebuild_alphabet_search(
     alphabet_search: &gtk::FlowBox,
     content: &gtk::Box,
     state: &Rc<RefCell<SidebarState>>,
-    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    on_filter_changed: &Rc<dyn Fn(SidebarSelection)>,
     template: &SidebarTemplate,
     ignore_articles_in_artist_sorting: bool,
     enabled: bool,
@@ -855,7 +1119,7 @@ fn rebuild_alphabet_search(
                     state.selected_path.clear();
                     state.selected_initial = Some("*".to_owned());
                 }
-                callback_for_letter(Vec::new());
+                callback_for_letter(SidebarSelection::All);
             } else {
                 let mut state = state_for_letter.borrow_mut();
                 if state.selected_initial.as_deref() == Some(initial_for_letter.as_str()) {
@@ -881,6 +1145,129 @@ fn rebuild_alphabet_search(
         });
         letter.add_controller(click);
         alphabet_search.append(&letter);
+    }
+}
+
+#[cfg(test)]
+mod builtin_sidebar_tests {
+    use super::{ordered_special_paths, SidebarMode};
+    use crate::media::library::TrackInfo;
+    use crate::media::library_stats::TrackStats;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn track(name: &str) -> TrackInfo {
+        TrackInfo {
+            path: PathBuf::from(format!("/music/{name}.flac")),
+            title: name.to_owned(),
+            artist: "Artist".to_owned(),
+            album: "Album".to_owned(),
+            track_number: None,
+            disc_number: None,
+            metadata: HashMap::new(),
+            duration: "3:00".to_owned(),
+        }
+    }
+
+    #[test]
+    fn best_mode_ranks_by_play_count_and_applies_top_limit() {
+        let tracks = vec![track("A"), track("B"), track("C")];
+        let stats = HashMap::from([
+            (
+                tracks[0].path.clone(),
+                TrackStats {
+                    play_count: 2,
+                    added_at_unix: 0,
+                },
+            ),
+            (
+                tracks[1].path.clone(),
+                TrackStats {
+                    play_count: 9,
+                    added_at_unix: 0,
+                },
+            ),
+            (
+                tracks[2].path.clone(),
+                TrackStats {
+                    play_count: 5,
+                    added_at_unix: 0,
+                },
+            ),
+        ]);
+        assert_eq!(
+            ordered_special_paths(SidebarMode::Best, 0, &tracks, &stats),
+            vec![
+                tracks[1].path.clone(),
+                tracks[2].path.clone(),
+                tracks[0].path.clone()
+            ]
+        );
+    }
+
+    #[test]
+    fn best_mode_omits_tracks_that_have_never_been_played() {
+        let tracks = vec![track("A"), track("B")];
+        let stats = HashMap::from([(
+            tracks[0].path.clone(),
+            TrackStats {
+                play_count: 1,
+                added_at_unix: 0,
+            },
+        )]);
+        assert_eq!(
+            ordered_special_paths(SidebarMode::Best, 3, &tracks, &stats),
+            vec![tracks[0].path.clone()]
+        );
+    }
+
+    #[test]
+    fn new_mode_uses_inclusive_day_windows_and_newest_first_order() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let tracks = vec![track("five"), track("fifteen"), track("twenty_five")];
+        let stats = HashMap::from([
+            (
+                tracks[0].path.clone(),
+                TrackStats {
+                    play_count: 0,
+                    added_at_unix: now - 5 * 86_400,
+                },
+            ),
+            (
+                tracks[1].path.clone(),
+                TrackStats {
+                    play_count: 0,
+                    added_at_unix: now - 15 * 86_400,
+                },
+            ),
+            (
+                tracks[2].path.clone(),
+                TrackStats {
+                    play_count: 0,
+                    added_at_unix: now - 25 * 86_400,
+                },
+            ),
+        ]);
+        assert_eq!(
+            ordered_special_paths(SidebarMode::New, 0, &tracks, &stats),
+            vec![tracks[0].path.clone()]
+        );
+        assert_eq!(
+            ordered_special_paths(SidebarMode::New, 1, &tracks, &stats),
+            vec![tracks[0].path.clone(), tracks[1].path.clone()]
+        );
+        assert_eq!(
+            ordered_special_paths(SidebarMode::New, 2, &tracks, &stats),
+            vec![
+                tracks[0].path.clone(),
+                tracks[1].path.clone(),
+                tracks[2].path.clone()
+            ]
+        );
     }
 }
 
