@@ -104,17 +104,17 @@ impl ControlBox {
             let controller_for_single = Rc::clone(&controller);
             let single = Rc::new(move || controller_for_single.previous());
             let controller_for_long = Rc::clone(&controller);
-            let long = Rc::new(move || controller_for_long.seek_relative(-5));
+            let long = Rc::new(move || controller_for_long.seek_relative_with_fade(-5));
             install_button_gestures(&previous, single, Some(on_previous_track), long, true, true);
         }
         {
             let controller_for_single = Rc::clone(&controller);
-            let single = Rc::new(move || controller_for_single.toggle_play_pause());
+            let single = Rc::new(move || controller_for_single.toggle_play_pause_with_fade());
             install_button_gestures(&play_pause, single, None, on_stop, false, false);
         }
         {
             let controller_for_long = Rc::clone(&controller);
-            let long = Rc::new(move || controller_for_long.seek_relative(5));
+            let long = Rc::new(move || controller_for_long.seek_relative_with_fade(5));
             install_button_gestures(&next, on_next_track, None, long, false, true);
         }
         {

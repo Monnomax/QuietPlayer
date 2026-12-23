@@ -425,7 +425,7 @@ fn rebuild_saved_templates(
             delete_button.add_css_class("flat");
             delete_button.set_size_request(34, 34);
             crate::tooltips::set_tooltip_text(&delete_button, Some("Видалити шаблон"));
-            expander.add_action(&delete_button);
+            expander.add_suffix(&delete_button);
 
             let template_id = template.id.clone();
             let collection_for_delete = Rc::clone(&collection);

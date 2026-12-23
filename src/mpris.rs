@@ -224,9 +224,9 @@ impl MprisServer {
                         "Previous" => {
                             navigate_preserving_pause(&method_controller, &method_previous);
                         }
-                        "Play" => method_controller.play(),
-                        "Pause" => method_controller.pause(),
-                        "PlayPause" => method_controller.toggle_play_pause(),
+                        "Play" => method_controller.play_with_fade(),
+                        "Pause" => method_controller.pause_with_fade(),
+                        "PlayPause" => method_controller.toggle_play_pause_with_fade(),
                         "Stop" => method_controller.stop_for_mpris(),
                         "Seek" => {
                             if let Some((offset_us,)) = parameters.get::<(i64,)>() {

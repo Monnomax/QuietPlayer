@@ -1,4 +1,5 @@
 mod library;
+mod playback;
 mod templates;
 
 use std::cell::RefCell;
@@ -9,6 +10,7 @@ use adw::gtk;
 use adw::prelude::*;
 use adw::{Application, ApplicationWindow, PreferencesPage};
 
+use crate::playback::ReplayGainMode;
 use crate::settings::library::build_library_page;
 use crate::sidebar_template::SidebarTemplateCollection;
 
@@ -20,7 +22,6 @@ pub struct SettingsWindow {
 impl SettingsWindow {
     pub fn new(
         app: &Application,
-        parent: &adw::ApplicationWindow,
         auto_column_width_enabled: bool,
         on_auto_column_width_changed: Rc<dyn Fn(bool)>,
         ignore_articles_in_artist_sorting: bool,
@@ -29,13 +30,20 @@ impl SettingsWindow {
         on_alphabet_search_changed: Rc<dyn Fn(bool)>,
         launch_fullscreen: bool,
         on_launch_fullscreen_changed: Rc<dyn Fn(bool)>,
+        fade_pause_resume_enabled: bool,
+        on_fade_pause_resume_changed: Rc<dyn Fn(bool)>,
+        fade_seek_enabled: bool,
+        on_fade_seek_changed: Rc<dyn Fn(bool)>,
+        replay_gain_mode: ReplayGainMode,
+        on_replay_gain_mode_changed: Rc<dyn Fn(ReplayGainMode)>,
+        replay_gain_prevent_clipping: bool,
+        on_replay_gain_prevent_clipping_changed: Rc<dyn Fn(bool)>,
         sidebar_templates: Rc<RefCell<SidebarTemplateCollection>>,
         on_sidebar_templates_changed: Rc<dyn Fn()>,
     ) -> Self {
         let window = ApplicationWindow::new(app);
         window.set_title(Some("Налаштування"));
-        window.set_transient_for(Some(parent));
-        window.set_destroy_with_parent(true);
+        window.set_modal(false);
         window.set_default_size(1040, 720);
 
         let general_page = PreferencesPage::new();
@@ -122,6 +130,46 @@ impl SettingsWindow {
         let library_page = build_library_page(&window);
         let templates_page =
             templates::build_templates_page(sidebar_templates, on_sidebar_templates_changed);
+        let playback_page = playback::build_playback_page(
+            fade_pause_resume_enabled,
+            on_fade_pause_resume_changed,
+            fade_seek_enabled,
+            on_fade_seek_changed,
+        );
+
+        let replay_gain_group = adw::PreferencesGroup::new();
+        replay_gain_group.set_title("ReplayGain 2.0");
+        replay_gain_group.set_description(Some(
+            "Використовуються готові теги REPLAYGAIN_*_GAIN та REPLAYGAIN_*_PEAK. Аналіз і запис тегів виконує окрема програма; Quiet Player аудіофайли не змінює.",
+        ));
+
+        let replay_gain_model =
+            gtk::StringList::new(&["Вимкнено", "Для композиції", "Для альбому"]);
+        let replay_gain_row = adw::ComboRow::new();
+        replay_gain_row.set_title("Нормалізація гучності");
+        replay_gain_row.set_subtitle("Track Gain або Album Gain із тегів аудіофайлу");
+        replay_gain_row.set_model(Some(&replay_gain_model));
+        replay_gain_row.set_selected(replay_gain_mode.index());
+        replay_gain_row.connect_selected_notify(move |row| {
+            on_replay_gain_mode_changed(ReplayGainMode::from_index(row.selected()));
+        });
+        replay_gain_group.add(&replay_gain_row);
+
+        let clipping_row = adw::ActionRow::new();
+        clipping_row.set_title("Запобігати кліпінгу");
+        clipping_row.set_subtitle(
+            "Обмежувати підсилення за PEAK; без пікового тегу не підсилювати вище 0 дБ",
+        );
+        let clipping_switch = gtk::Switch::new();
+        clipping_switch.set_valign(gtk::Align::Center);
+        clipping_switch.set_active(replay_gain_prevent_clipping);
+        clipping_row.add_suffix(&clipping_switch);
+        clipping_row.set_activatable_widget(Some(&clipping_switch));
+        clipping_switch.connect_active_notify(move |switch| {
+            on_replay_gain_prevent_clipping_changed(switch.is_active());
+        });
+        replay_gain_group.add(&clipping_row);
+        playback_page.add(&replay_gain_group);
 
         // Keep the content pages in a stack; the split view provides GNOME-style navigation.
         let stack = gtk::Stack::new();
@@ -131,6 +179,7 @@ impl SettingsWindow {
         stack.set_vexpand(true);
         stack.add_named(&general_page, Some("general"));
         stack.add_named(&library_page, Some("library"));
+        stack.add_named(&playback_page, Some("playback"));
         stack.add_named(&templates_page, Some("templates"));
 
         let content_header = adw::HeaderBar::new();
@@ -177,6 +226,7 @@ impl SettingsWindow {
         let sections = [
             ("general", "Загальне", "preferences-system-symbolic"),
             ("library", "Фонотека", "folder-symbolic"),
+            ("playback", "Відтворення", "media-playback-start-symbolic"),
             ("templates", "Шаблони", "view-list-symbolic"),
         ];
         let mut navigation_rows = Vec::with_capacity(sections.len());
@@ -259,7 +309,8 @@ impl SettingsWindow {
             let (page_name, title) = match row.index() {
                 0 => ("general", "Загальне"),
                 1 => ("library", "Фонотека"),
-                2 => ("templates", "Шаблони"),
+                2 => ("playback", "Відтворення"),
+                3 => ("templates", "Шаблони"),
                 _ => return,
             };
             stack_for_selection.set_visible_child_name(page_name);
@@ -292,5 +343,9 @@ impl SettingsWindow {
 
     pub fn present(&self) {
         self.window.present();
+    }
+
+    pub fn destroy(&self) {
+        self.window.destroy();
     }
 }

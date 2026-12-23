@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::equalizer::EqualizerControl;
+use super::fade::FadeControl;
+use super::replaygain::{ReplayGainInfo, ReplayGainMode};
 
 pub const ICON_SHUFFLE: &str = "media-playlist-shuffle-symbolic";
 pub const ICON_PREVIOUS: &str = "media-skip-backward-symbolic";
@@ -52,6 +54,12 @@ pub(crate) struct AudioPlayback {
     pub(crate) duration: Option<Duration>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PendingFadeAction {
+    Pause,
+    Seek(Duration),
+}
+
 pub(crate) struct PlaybackState {
     pub(crate) playback: Option<AudioPlayback>,
     pub(crate) current_path: Option<PathBuf>,
@@ -62,6 +70,14 @@ pub(crate) struct PlaybackState {
     pub(crate) volume: f32,
     pub(crate) rate: f32,
     pub(crate) equalizer: EqualizerControl,
+    pub(crate) replay_gain_mode: ReplayGainMode,
+    pub(crate) replay_gain_prevent_clipping: bool,
+    pub(crate) replay_gain_info: ReplayGainInfo,
+    pub(crate) fade_control: FadeControl,
+    pub(crate) fade_pause_resume_enabled: bool,
+    pub(crate) fade_seek_enabled: bool,
+    pub(crate) pending_fade_action: Option<PendingFadeAction>,
+    pub(crate) fade_transition_id: u64,
     pub(crate) finished_reported: bool,
     pub(crate) finished_event_pending: bool,
 }
@@ -78,6 +94,14 @@ impl Default for PlaybackState {
             volume: 1.0,
             rate: 1.0,
             equalizer: EqualizerControl::default(),
+            replay_gain_mode: ReplayGainMode::Off,
+            replay_gain_prevent_clipping: true,
+            replay_gain_info: ReplayGainInfo::default(),
+            fade_control: FadeControl::default(),
+            fade_pause_resume_enabled: true,
+            fade_seek_enabled: true,
+            pending_fade_action: None,
+            fade_transition_id: 0,
             finished_reported: false,
             finished_event_pending: false,
         }

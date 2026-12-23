@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use lofty::file::TaggedFileExt;
-use lofty::tag::Accessor;
+use lofty::tag::{Accessor, ItemKey};
+
+use crate::playback::ReplayGainInfo;
 
 #[derive(Debug, Clone, Default)]
 pub struct TrackMetadata {
@@ -10,6 +12,7 @@ pub struct TrackMetadata {
     pub album: String,
     pub artist_album: String,
     pub track_number: Option<u32>,
+    pub replay_gain: ReplayGainInfo,
 }
 
 /// Read common tags. If the title tag is missing, use the file name.
@@ -28,8 +31,16 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
             album: String::new(),
             artist_album: String::new(),
             track_number: None,
+            replay_gain: ReplayGainInfo::default(),
         };
     };
+
+    let replay_gain = ReplayGainInfo::from_tag_values(
+        first_tag_value(&tagged_file, ItemKey::ReplayGainTrackGain),
+        first_tag_value(&tagged_file, ItemKey::ReplayGainAlbumGain),
+        first_tag_value(&tagged_file, ItemKey::ReplayGainTrackPeak),
+        first_tag_value(&tagged_file, ItemKey::ReplayGainAlbumPeak),
+    );
 
     let Some(tag) = tagged_file
         .primary_tag()
@@ -41,6 +52,7 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
             album: String::new(),
             artist_album: String::new(),
             track_number: None,
+            replay_gain,
         };
     };
 
@@ -75,5 +87,18 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
         album,
         artist_album,
         track_number,
+        replay_gain,
     }
+}
+
+fn first_tag_value(tagged_file: &lofty::file::TaggedFile, key: ItemKey) -> Option<&str> {
+    tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.get_string(key))
+        .or_else(|| {
+            tagged_file
+                .tags()
+                .iter()
+                .find_map(|tag| tag.get_string(key))
+        })
 }

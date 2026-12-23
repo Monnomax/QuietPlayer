@@ -2,13 +2,18 @@ use std::error::Error;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
+use adw::glib;
 use rodio::Source;
 
 use super::equalizer::{EqualizerControl, EqualizerSource};
+use super::fade::{FadeControl, FadeSource};
+use super::replaygain::{ReplayGainInfo, ReplayGainMode};
 use super::state::{
-    AudioPlayback, PlaybackController, PlaybackSnapshot, PlaybackState, RepeatMode,
+    AudioPlayback, PendingFadeAction, PlaybackController, PlaybackSnapshot, PlaybackState,
+    RepeatMode,
 };
 
 const TRACK_END_TOLERANCE: Duration = Duration::from_millis(500);
@@ -20,6 +25,8 @@ fn create_player(
     volume: f32,
     rate: f32,
     equalizer: EqualizerControl,
+    fade_control: FadeControl,
+    replay_gain_gain: f32,
 ) -> Result<(rodio::Player, Option<Duration>), Box<dyn Error>> {
     let file = File::open(path)?;
     // Symphonia needs the real file length for reliable backward/random seeking.
@@ -47,8 +54,11 @@ fn create_player(
     let duration = decoder.total_duration();
 
     let player = rodio::Player::connect_new(output.mixer());
-    player.append(EqualizerSource::new(decoder, equalizer));
-    player.set_volume(volume);
+    player.append(FadeSource::new(
+        EqualizerSource::new(decoder, equalizer),
+        fade_control,
+    ));
+    player.set_volume(volume * replay_gain_gain);
     player.set_speed(rate);
     if paused {
         player.pause();
@@ -63,9 +73,20 @@ fn start_playback(
     volume: f32,
     rate: f32,
     equalizer: EqualizerControl,
+    fade_control: FadeControl,
+    replay_gain_gain: f32,
 ) -> Result<AudioPlayback, Box<dyn Error>> {
     let output = rodio::DeviceSinkBuilder::open_default_sink()?;
-    let (player, duration) = create_player(&output, path, paused, volume, rate, equalizer)?;
+    let (player, duration) = create_player(
+        &output,
+        path,
+        paused,
+        volume,
+        rate,
+        equalizer,
+        fade_control,
+        replay_gain_gain,
+    )?;
     Ok(AudioPlayback {
         player,
         output,
@@ -80,6 +101,10 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
     let volume = state.volume;
     let rate = state.rate;
     let equalizer = state.equalizer.clone();
+    let fade_control = state.fade_control.clone();
+    let replay_gain_gain = state
+        .replay_gain_info
+        .gain_linear(state.replay_gain_mode, state.replay_gain_prevent_clipping);
 
     if let Some(playback) = state.playback.as_mut() {
         let (player, duration) = create_player(
@@ -89,11 +114,21 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
             volume,
             rate,
             equalizer.clone(),
+            fade_control.clone(),
+            replay_gain_gain,
         )?;
         playback.player = player;
         playback.duration = duration;
     } else {
-        state.playback = Some(start_playback(&path, paused, volume, rate, equalizer)?);
+        state.playback = Some(start_playback(
+            &path,
+            paused,
+            volume,
+            rate,
+            equalizer,
+            fade_control,
+            replay_gain_gain,
+        )?);
     }
 
     state.paused = paused;
@@ -157,15 +192,41 @@ fn seek_to_position(state: &mut PlaybackState, position: Duration) {
     }
 }
 
+fn update_replay_gain_volume(state: &PlaybackState) {
+    let replay_gain_gain = state
+        .replay_gain_info
+        .gain_linear(state.replay_gain_mode, state.replay_gain_prevent_clipping);
+    if let Some(playback) = state.playback.as_ref() {
+        playback.player.set_volume(state.volume * replay_gain_gain);
+    }
+}
+
 impl PlaybackController {
     /// Replace the current track. A failed open leaves the controller without a track.
     pub fn open_track(&self, path: &Path) -> Result<(), Box<dyn Error>> {
-        self.open_track_with_paused(path, false)
+        self.open_track_with_replay_gain(path, ReplayGainInfo::default())
+    }
+
+    pub fn open_track_with_replay_gain(
+        &self,
+        path: &Path,
+        replay_gain_info: ReplayGainInfo,
+    ) -> Result<(), Box<dyn Error>> {
+        self.open_track_with_paused(path, false, replay_gain_info)
     }
 
     /// Restore a saved track at its previous position, always paused.
     pub fn restore_track(&self, path: &Path, position: Duration) -> Result<(), Box<dyn Error>> {
-        self.open_track_with_paused(path, true)?;
+        self.restore_track_with_replay_gain(path, position, ReplayGainInfo::default())
+    }
+
+    pub fn restore_track_with_replay_gain(
+        &self,
+        path: &Path,
+        position: Duration,
+        replay_gain_info: ReplayGainInfo,
+    ) -> Result<(), Box<dyn Error>> {
+        self.open_track_with_paused(path, true, replay_gain_info)?;
         let mut state = self.state.borrow_mut();
         seek_to_position(&mut state, position);
         state.paused = true;
@@ -187,6 +248,25 @@ impl PlaybackController {
             .set_settings(enabled, gains_db);
     }
 
+    pub fn restore_replay_gain(&self, mode: ReplayGainMode, prevent_clipping: bool) {
+        let mut state = self.state.borrow_mut();
+        state.replay_gain_mode = mode;
+        state.replay_gain_prevent_clipping = prevent_clipping;
+        update_replay_gain_volume(&state);
+    }
+
+    pub fn set_replay_gain_mode(&self, mode: ReplayGainMode) {
+        let mut state = self.state.borrow_mut();
+        state.replay_gain_mode = mode;
+        update_replay_gain_volume(&state);
+    }
+
+    pub fn set_replay_gain_prevent_clipping(&self, enabled: bool) {
+        let mut state = self.state.borrow_mut();
+        state.replay_gain_prevent_clipping = enabled;
+        update_replay_gain_volume(&state);
+    }
+
     pub fn set_equalizer_enabled(&self, enabled: bool) {
         self.state.borrow().equalizer.set_enabled(enabled);
     }
@@ -195,10 +275,33 @@ impl PlaybackController {
         self.state.borrow().equalizer.set_gains_db(gains_db);
     }
 
-    fn open_track_with_paused(&self, path: &Path, paused: bool) -> Result<(), Box<dyn Error>> {
-        let (volume, rate, equalizer) = {
-            let state = self.state.borrow();
-            (state.volume, state.rate, state.equalizer.clone())
+    fn open_track_with_paused(
+        &self,
+        path: &Path,
+        paused: bool,
+        replay_gain_info: ReplayGainInfo,
+    ) -> Result<(), Box<dyn Error>> {
+        let (volume, rate, equalizer, fade_control, replay_gain_gain) = {
+            let mut state = self.state.borrow_mut();
+            state.pending_fade_action = None;
+            state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+            let initial_fade_gain = if paused && state.fade_pause_resume_enabled {
+                0.0
+            } else {
+                1.0
+            };
+            state.fade_control.set_immediate(initial_fade_gain);
+            state.replay_gain_info = replay_gain_info;
+            let replay_gain_gain = state
+                .replay_gain_info
+                .gain_linear(state.replay_gain_mode, state.replay_gain_prevent_clipping);
+            (
+                state.volume,
+                state.rate,
+                state.equalizer.clone(),
+                state.fade_control.clone(),
+                replay_gain_gain,
+            )
         };
         {
             let mut state = self.state.borrow_mut();
@@ -210,7 +313,15 @@ impl PlaybackController {
             state.finished_event_pending = false;
         }
 
-        match start_playback(path, paused, volume, rate, equalizer) {
+        match start_playback(
+            path,
+            paused,
+            volume,
+            rate,
+            equalizer,
+            fade_control,
+            replay_gain_gain,
+        ) {
             Ok(playback) => {
                 self.state.borrow_mut().playback = Some(playback);
                 Ok(())
@@ -225,102 +336,7 @@ impl PlaybackController {
         }
     }
 
-    pub fn toggle_play_pause(&self) {
-        let mut state = self.state.borrow_mut();
-        if state.current_path.is_none() {
-            return;
-        }
-
-        if state.stopped {
-            let needs_restart = state
-                .playback
-                .as_ref()
-                .map(|playback| playback.player.empty())
-                .unwrap_or(true);
-            if needs_restart {
-                if let Err(error) = restart_current_track(&mut state, false) {
-                    eprintln!("Quiet Player: could not resume stopped track: {error}");
-                }
-            } else {
-                if let Some(playback) = state.playback.as_ref() {
-                    playback.player.play();
-                }
-                state.paused = false;
-                state.stopped = false;
-            }
-            return;
-        }
-
-        let needs_restart = state
-            .playback
-            .as_ref()
-            .map(|playback| playback.player.empty())
-            .unwrap_or(true);
-
-        if needs_restart {
-            if let Err(error) = restart_current_track(&mut state, false) {
-                eprintln!("Quiet Player: could not restart track: {error}");
-            }
-            return;
-        }
-
-        if let Some(playback) = state.playback.as_ref() {
-            if state.paused {
-                playback.player.play();
-            } else {
-                playback.player.pause();
-            }
-            state.paused = !state.paused;
-        }
-    }
-
     /// Start or resume the current track. Rewinds a completed track before playing.
-    pub fn play(&self) {
-        let mut state = self.state.borrow_mut();
-        if state.current_path.is_none() {
-            return;
-        }
-
-        if state.stopped {
-            let needs_restart = state
-                .playback
-                .as_ref()
-                .map(|playback| playback.player.empty())
-                .unwrap_or(true);
-            if needs_restart {
-                if let Err(error) = restart_current_track(&mut state, false) {
-                    eprintln!("Quiet Player: could not resume stopped track: {error}");
-                }
-            } else {
-                if let Some(playback) = state.playback.as_ref() {
-                    playback.player.play();
-                }
-                state.paused = false;
-                state.stopped = false;
-            }
-            return;
-        }
-
-        let needs_restart = state
-            .playback
-            .as_ref()
-            .map(|playback| playback.player.empty())
-            .unwrap_or(true);
-        if needs_restart {
-            if let Err(error) = restart_current_track(&mut state, false) {
-                eprintln!("Quiet Player: could not start playback: {error}");
-            }
-            return;
-        }
-
-        if state.paused {
-            if let Some(playback) = state.playback.as_ref() {
-                playback.player.play();
-            }
-            state.paused = false;
-            state.stopped = false;
-        }
-    }
 
     /// Pause the current track without toggling an already paused player.
     pub fn pause(&self) {
@@ -333,6 +349,13 @@ impl PlaybackController {
             .as_ref()
             .is_some_and(|playback| !playback.player.empty());
         if should_pause {
+            state
+                .fade_control
+                .set_immediate(if state.fade_pause_resume_enabled {
+                    0.0
+                } else {
+                    1.0
+                });
             if let Some(playback) = state.playback.as_ref() {
                 playback.player.pause();
             }
@@ -343,6 +366,9 @@ impl PlaybackController {
     /// Stop playback but retain the selected track so a later Play starts it again.
     pub fn stop_for_mpris(&self) {
         let mut state = self.state.borrow_mut();
+        state.pending_fade_action = None;
+        state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+        state.fade_control.set_immediate(1.0);
         if state.current_path.is_none() {
             return;
         }
@@ -356,6 +382,244 @@ impl PlaybackController {
         state.stopped = true;
     }
 
+    pub fn set_fade_pause_resume_enabled(&self, enabled: bool) {
+        let mut state = self.state.borrow_mut();
+        state.fade_pause_resume_enabled = enabled;
+        if state.paused {
+            state
+                .fade_control
+                .set_immediate(if enabled { 0.0 } else { 1.0 });
+        }
+    }
+
+    pub fn set_fade_seek_enabled(&self, enabled: bool) {
+        let mut state = self.state.borrow_mut();
+        state.fade_seek_enabled = enabled;
+        if !enabled {
+            if let Some(PendingFadeAction::Seek(target)) = state.pending_fade_action {
+                state.pending_fade_action = None;
+                state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+                seek_to_position(&mut state, target);
+                state.fade_control.set_immediate(1.0);
+            }
+        }
+    }
+
+    fn schedule_fade_completion(controller: &Rc<Self>, token: u64, delay: Duration) {
+        let weak = Rc::downgrade(controller);
+        glib::timeout_add_local_once(delay, move || {
+            if let Some(controller) = weak.upgrade() {
+                controller.complete_fade_transition(token);
+            }
+        });
+    }
+
+    fn complete_fade_transition(self: &Rc<Self>, token: u64) {
+        let retry = {
+            let mut state = self.state.borrow_mut();
+            if state.fade_transition_id != token || state.pending_fade_action.is_none() {
+                return;
+            }
+            let source_empty = state
+                .playback
+                .as_ref()
+                .map(|playback| playback.player.empty())
+                .unwrap_or(true);
+            if state.fade_control.is_fading() && !source_empty {
+                true
+            } else {
+                if source_empty {
+                    state.fade_control.set_immediate(0.0);
+                }
+                match state.pending_fade_action.take() {
+                    Some(PendingFadeAction::Pause) => {
+                        if let Some(playback) = state.playback.as_ref() {
+                            playback.player.pause();
+                        }
+                        state.paused = true;
+                    }
+                    Some(PendingFadeAction::Seek(target)) => {
+                        seek_to_position(&mut state, target);
+                        if !state.paused && !state.stopped {
+                            state.fade_control.fade_to(1.0, Duration::from_millis(120));
+                        } else {
+                            state.fade_control.set_immediate(1.0);
+                        }
+                    }
+                    None => {}
+                }
+                false
+            }
+        };
+        if retry {
+            Self::schedule_fade_completion(self, token, Duration::from_millis(10));
+        }
+    }
+
+    pub fn toggle_play_pause_with_fade(self: &Rc<Self>) {
+        let pending_pause = matches!(
+            self.state.borrow().pending_fade_action,
+            Some(PendingFadeAction::Pause)
+        );
+        if pending_pause {
+            let mut state = self.state.borrow_mut();
+            state.pending_fade_action = None;
+            state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+            state.fade_control.fade_to(1.0, Duration::from_millis(200));
+            return;
+        }
+        if self.snapshot().is_playing {
+            self.pause_with_fade();
+        } else {
+            self.play_with_fade();
+        }
+    }
+
+    pub fn play_with_fade(self: &Rc<Self>) {
+        let mut state = self.state.borrow_mut();
+        if state.current_path.is_none() {
+            return;
+        }
+        if matches!(state.pending_fade_action, Some(PendingFadeAction::Pause)) {
+            state.pending_fade_action = None;
+            state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+            state.fade_control.fade_to(1.0, Duration::from_millis(200));
+            return;
+        }
+        if matches!(state.pending_fade_action, Some(PendingFadeAction::Seek(_))) {
+            return;
+        }
+
+        let needs_restart = state.stopped
+            || state
+                .playback
+                .as_ref()
+                .map(|playback| playback.player.empty())
+                .unwrap_or(true);
+        let fade_enabled = state.fade_pause_resume_enabled;
+        if needs_restart {
+            state
+                .fade_control
+                .set_immediate(if fade_enabled { 0.0 } else { 1.0 });
+            if let Err(error) = restart_current_track(&mut state, false) {
+                eprintln!("Quiet Player: could not restart track for smooth resume: {error}");
+                state.fade_control.set_immediate(1.0);
+                return;
+            }
+            if fade_enabled {
+                state.fade_control.fade_to(1.0, Duration::from_millis(200));
+            }
+            return;
+        }
+
+        if state.paused {
+            if let Some(playback) = state.playback.as_ref() {
+                playback.player.play();
+            }
+            state.paused = false;
+            state.stopped = false;
+            if fade_enabled {
+                state.fade_control.fade_to(1.0, Duration::from_millis(200));
+            } else {
+                state.fade_control.set_immediate(1.0);
+            }
+        }
+    }
+
+    pub fn pause_with_fade(self: &Rc<Self>) {
+        let token = {
+            let mut state = self.state.borrow_mut();
+            if state.current_path.is_none() || state.paused || state.stopped {
+                return;
+            }
+            if !state.fade_pause_resume_enabled {
+                state.pending_fade_action = None;
+                state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+                state.fade_control.set_immediate(1.0);
+                if let Some(playback) = state.playback.as_ref() {
+                    playback.player.pause();
+                }
+                state.paused = true;
+                return;
+            }
+            state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+            state.pending_fade_action = Some(PendingFadeAction::Pause);
+            state.fade_control.fade_to(0.0, Duration::from_millis(200));
+            state.fade_transition_id
+        };
+        Self::schedule_fade_completion(self, token, Duration::from_millis(215));
+    }
+
+    pub fn seek_fraction_with_fade(self: &Rc<Self>, fraction: f64) {
+        let duration = self
+            .state
+            .borrow()
+            .playback
+            .as_ref()
+            .and_then(|playback| playback.duration);
+        let Some(duration) = duration else {
+            return;
+        };
+        let fraction = fraction.clamp(0.0, 1.0);
+        self.seek_to_with_fade(Duration::from_secs_f64(duration.as_secs_f64() * fraction));
+    }
+
+    pub fn seek_relative_with_fade(self: &Rc<Self>, seconds: i64) {
+        let target = {
+            let state = self.state.borrow();
+            let Some(playback) = state.playback.as_ref() else {
+                return;
+            };
+            let Some(duration) = playback.duration else {
+                return;
+            };
+            let current = match state.pending_fade_action {
+                Some(PendingFadeAction::Seek(target)) => target,
+                _ => playback.player.get_pos(),
+            };
+            if seconds >= 0 {
+                current
+                    .saturating_add(Duration::from_secs(seconds as u64))
+                    .min(duration)
+            } else {
+                current.saturating_sub(Duration::from_secs(seconds.unsigned_abs()))
+            }
+        };
+        self.seek_to_with_fade(target);
+    }
+
+    pub fn seek_to_with_fade(self: &Rc<Self>, position: Duration) {
+        let token = {
+            let mut state = self.state.borrow_mut();
+            let Some(duration) = state
+                .playback
+                .as_ref()
+                .and_then(|playback| playback.duration)
+            else {
+                return;
+            };
+            let target = position.min(duration);
+            if !state.fade_seek_enabled || state.paused || state.stopped {
+                let preserve_paused_envelope =
+                    (state.paused || state.stopped) && state.fade_pause_resume_enabled;
+                state.pending_fade_action = None;
+                state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+                seek_to_position(&mut state, target);
+                if !preserve_paused_envelope {
+                    state.fade_control.set_immediate(1.0);
+                }
+                return;
+            }
+            state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+            state.pending_fade_action = Some(PendingFadeAction::Seek(target));
+            state.fade_control.fade_to(0.0, Duration::from_millis(120));
+            state.fade_transition_id
+        };
+        // Repeated wheel/keyboard steps replace the target and restart this one-shot
+        // deadline. Playback stays muted during the burst and fades back in once.
+        Self::schedule_fade_completion(self, token, Duration::from_millis(135));
+    }
+
     pub fn set_shuffle_enabled(&self, enabled: bool) {
         self.state.borrow_mut().shuffle_enabled = enabled;
     }
@@ -365,12 +629,9 @@ impl PlaybackController {
     }
 
     pub fn set_volume(&self, volume: f32) {
-        let volume = volume.clamp(0.0, 1.0);
         let mut state = self.state.borrow_mut();
-        state.volume = volume;
-        if let Some(playback) = state.playback.as_ref() {
-            playback.player.set_volume(volume);
-        }
+        state.volume = volume.clamp(0.0, 1.0);
+        update_replay_gain_volume(&state);
     }
 
     pub fn set_rate(&self, rate: f32) {
@@ -409,6 +670,11 @@ impl PlaybackController {
 
     pub fn previous(&self) {
         let mut state = self.state.borrow_mut();
+        state.pending_fade_action = None;
+        state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+        if !state.paused && !state.stopped {
+            state.fade_control.set_immediate(1.0);
+        }
         if state.current_path.is_none() {
             return;
         }
@@ -428,40 +694,7 @@ impl PlaybackController {
         state.repeat_mode = state.repeat_mode.next();
     }
 
-    pub fn seek_fraction(&self, fraction: f64) {
-        let duration = self
-            .state
-            .borrow()
-            .playback
-            .as_ref()
-            .and_then(|playback| playback.duration);
-        let Some(duration) = duration else {
-            return;
-        };
-        let fraction = fraction.clamp(0.0, 1.0);
-        let target = Duration::from_secs_f64(duration.as_secs_f64() * fraction);
-        seek_to_position(&mut self.state.borrow_mut(), target);
-    }
-
     /// Positive seconds seek forward; negative seconds seek backward.
-    pub fn seek_relative(&self, seconds: i64) {
-        let mut state = self.state.borrow_mut();
-        let Some(playback) = state.playback.as_ref() else {
-            return;
-        };
-        let Some(duration) = playback.duration else {
-            return;
-        };
-        let current = playback.player.get_pos();
-        let target = if seconds >= 0 {
-            current
-                .saturating_add(Duration::from_secs(seconds as u64))
-                .min(duration)
-        } else {
-            current.saturating_sub(Duration::from_secs(seconds.unsigned_abs()))
-        };
-        seek_to_position(&mut state, target);
-    }
 
     /// Called by the UI timer. Distinguishes a real end from a source that
     /// became empty before its last reported playback position reached the end.
@@ -476,45 +709,49 @@ impl PlaybackController {
                 )
             });
 
-            if let Some((true, position, duration)) = playback_status {
-                if !state.paused && !state.stopped {
-                    let reached_end = duration
-                        .map(|duration| position >= duration.saturating_sub(TRACK_END_TOLERANCE))
-                        .unwrap_or(true);
+            if state.pending_fade_action.is_none() {
+                if let Some((true, position, duration)) = playback_status {
+                    if !state.paused && !state.stopped {
+                        let reached_end = duration
+                            .map(|duration| {
+                                position >= duration.saturating_sub(TRACK_END_TOLERANCE)
+                            })
+                            .unwrap_or(true);
 
-                    if reached_end {
-                        if !state.finished_reported {
-                            if state.repeat_mode == RepeatMode::One {
-                                if let Err(error) = restart_current_track(&mut state, false) {
-                                    eprintln!("Quiet Player: repeat failed: {error}");
-                                    state.repeat_mode = RepeatMode::Off;
-                                    state.paused = true;
+                        if reached_end {
+                            if !state.finished_reported {
+                                if state.repeat_mode == RepeatMode::One {
+                                    if let Err(error) = restart_current_track(&mut state, false) {
+                                        eprintln!("Quiet Player: repeat failed: {error}");
+                                        state.repeat_mode = RepeatMode::Off;
+                                        state.paused = true;
+                                        state.finished_reported = true;
+                                    }
+                                } else {
+                                    // Report completion once. Keep it pending until the UI has a scanned queue.
                                     state.finished_reported = true;
+                                    state.finished_event_pending = true;
                                 }
-                            } else {
-                                // Report completion once. Keep it pending until the UI has a scanned queue.
-                                state.finished_reported = true;
-                                state.finished_event_pending = true;
                             }
-                        }
-                    } else {
-                        // A seek can leave the source queue empty on some decoder paths.
-                        // Restore the same track at its last known position instead of
-                        // interpreting that state as natural completion and advancing the queue.
-                        let target = duration
-                            .map(|duration| position.min(duration))
-                            .unwrap_or(position);
-                        if let Err(error) = restart_current_track(&mut state, false) {
-                            eprintln!(
+                        } else {
+                            // A seek can leave the source queue empty on some decoder paths.
+                            // Restore the same track at its last known position instead of
+                            // interpreting that state as natural completion and advancing the queue.
+                            let target = duration
+                                .map(|duration| position.min(duration))
+                                .unwrap_or(position);
+                            if let Err(error) = restart_current_track(&mut state, false) {
+                                eprintln!(
                                 "Quiet Player: recovery after premature source exhaustion failed: {error}"
                             );
-                            state.paused = true;
-                        } else if !target.is_zero() {
-                            if let Some(playback) = state.playback.as_ref() {
-                                if let Err(error) = playback.player.try_seek(target) {
-                                    eprintln!(
+                                state.paused = true;
+                            } else if !target.is_zero() {
+                                if let Some(playback) = state.playback.as_ref() {
+                                    if let Err(error) = playback.player.try_seek(target) {
+                                        eprintln!(
                                         "Quiet Player: could not restore position after recovery: {error}"
                                     );
+                                    }
                                 }
                             }
                         }
@@ -542,6 +779,9 @@ impl PlaybackController {
 
     pub fn stop(&self) {
         let mut state = self.state.borrow_mut();
+        state.pending_fade_action = None;
+        state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
+        state.fade_control.set_immediate(1.0);
         state.playback = None;
         state.current_path = None;
         state.paused = false;

@@ -20,7 +20,7 @@ use crate::media::library::{
 use crate::media::library_stats::{LibraryStatsStore, PlaybackCountTracker};
 use crate::media::metadata::read_track_metadata;
 use crate::mpris::MprisServer;
-use crate::playback::{PlaybackController, PlaybackQueue};
+use crate::playback::{PlaybackController, PlaybackQueue, ReplayGainMode};
 use crate::settings::SettingsWindow;
 use crate::side_bar::{
     NavigationState as SideBarNavigationState, SideBar, SidebarMode, SidebarSelection,
@@ -50,6 +50,7 @@ pub fn run() -> glib::ExitCode {
         let state = app_state.borrow();
         controller.restore_modes(state.shuffle_enabled, state.repeat_mode);
         controller.restore_equalizer(state.equalizer_enabled, state.equalizer_gains_db);
+        controller.restore_replay_gain(state.replay_gain_mode, state.replay_gain_prevent_clipping);
     }
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
     let library_stats = Arc::new(LibraryStatsStore::load());
@@ -111,7 +112,7 @@ fn open_track(
     let metadata = read_track_metadata(path);
     let artwork_path = extract_album_art(path);
 
-    match controller.open_track(path) {
+    match controller.open_track_with_replay_gain(path, metadata.replay_gain) {
         Ok(()) => {
             if let Some(main_bar) = main_bar_slot.borrow().as_ref() {
                 main_bar.set_track_info(
@@ -141,7 +142,11 @@ fn restore_track(
     let metadata = read_track_metadata(path);
     let artwork_path = extract_album_art(path);
 
-    match controller.restore_track(path, Duration::from_millis(position_ms)) {
+    match controller.restore_track_with_replay_gain(
+        path,
+        Duration::from_millis(position_ms),
+        metadata.replay_gain,
+    ) {
         Ok(()) => {
             if let Some(main_bar) = main_bar_slot.borrow().as_ref() {
                 main_bar.set_track_info(
@@ -296,6 +301,13 @@ fn show_window(
         window.present();
         return;
     }
+
+    let (fade_pause_resume_enabled, fade_seek_enabled) = {
+        let state = app_state.borrow();
+        (state.fade_pause_resume_enabled, state.fade_seek_enabled)
+    };
+    controller.set_fade_pause_resume_enabled(fade_pause_resume_enabled);
+    controller.set_fade_seek_enabled(fade_seek_enabled);
 
     let window = ApplicationWindow::builder()
         .application(app)
@@ -680,9 +692,60 @@ fn show_window(
             eprintln!("Quiet Player: не вдалося застосувати активний режим SideBar.");
         }
     });
+    let initial_fade_pause_resume_enabled = app_state.borrow().fade_pause_resume_enabled;
+    let initial_fade_seek_enabled = app_state.borrow().fade_seek_enabled;
+    let controller_for_fade_pause_resume = Rc::clone(&controller);
+    let app_state_for_fade_pause_resume = Rc::clone(&app_state);
+    let on_fade_pause_resume_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
+        controller_for_fade_pause_resume.set_fade_pause_resume_enabled(enabled);
+        let mut state = app_state_for_fade_pause_resume.borrow_mut();
+        state.fade_pause_resume_enabled = enabled;
+        if let Err(error) = state.save() {
+            eprintln!("Quiet Player: не вдалося зберегти плавну паузу: {error}");
+        }
+    });
+    let controller_for_fade_seek = Rc::clone(&controller);
+    let app_state_for_fade_seek = Rc::clone(&app_state);
+    let on_fade_seek_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
+        controller_for_fade_seek.set_fade_seek_enabled(enabled);
+        let mut state = app_state_for_fade_seek.borrow_mut();
+        state.fade_seek_enabled = enabled;
+        if let Err(error) = state.save() {
+            eprintln!("Quiet Player: не вдалося зберегти плавну навігацію: {error}");
+        }
+    });
+
+    let initial_replay_gain_mode = app_state.borrow().replay_gain_mode;
+    let initial_replay_gain_prevent_clipping = app_state.borrow().replay_gain_prevent_clipping;
+    let controller_for_replay_gain_mode = Rc::clone(&controller);
+    let app_state_for_replay_gain_mode = Rc::clone(&app_state);
+    let on_replay_gain_mode_changed: Rc<dyn Fn(ReplayGainMode)> = Rc::new(move |mode| {
+        controller_for_replay_gain_mode.set_replay_gain_mode(mode);
+        let result = {
+            let mut state = app_state_for_replay_gain_mode.borrow_mut();
+            state.replay_gain_mode = mode;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти режим ReplayGain: {error}");
+        }
+    });
+    let controller_for_replay_gain_clipping = Rc::clone(&controller);
+    let app_state_for_replay_gain_clipping = Rc::clone(&app_state);
+    let on_replay_gain_prevent_clipping_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
+        controller_for_replay_gain_clipping.set_replay_gain_prevent_clipping(enabled);
+        let result = {
+            let mut state = app_state_for_replay_gain_clipping.borrow_mut();
+            state.replay_gain_prevent_clipping = enabled;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти захист від кліпінгу: {error}");
+        }
+    });
+
     let settings_window = SettingsWindow::new(
         app,
-        &window,
         track_list.auto_column_width_enabled(),
         Rc::new(move |enabled| {
             track_list_for_settings.set_auto_column_width_enabled(enabled);
@@ -721,6 +784,14 @@ fn show_window(
                 );
             }
         }),
+        initial_fade_pause_resume_enabled,
+        Rc::clone(&on_fade_pause_resume_changed),
+        initial_fade_seek_enabled,
+        Rc::clone(&on_fade_seek_changed),
+        initial_replay_gain_mode,
+        on_replay_gain_mode_changed,
+        initial_replay_gain_prevent_clipping,
+        on_replay_gain_prevent_clipping_changed,
         Rc::clone(&sidebar_template_collection),
         Rc::clone(&on_sidebar_templates_changed),
     );
@@ -1220,7 +1291,11 @@ fn show_window(
     let track_list_for_close = track_list.clone();
     let side_bar_for_close = side_bar.clone();
     let side_bar_revealer_for_close = side_bar_revealer.clone();
+    let settings_window_for_close = settings_window.clone();
+    let equalizer_window_for_close = equalizer_window.clone();
     window.connect_close_request(move |_| {
+        settings_window_for_close.destroy();
+        equalizer_window_for_close.destroy();
         persist_app_state(
             &app_state_for_close,
             &controller_for_close,

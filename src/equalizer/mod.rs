@@ -290,10 +290,12 @@ impl EqualizerWindow {
         on_gains_changed: Rc<dyn Fn([f32; 10])>,
     ) -> Self {
         let window = adw::Window::new();
+        if let Some(application) = parent.application() {
+            window.set_application(Some(&application));
+        }
         window.add_css_class("quiet-player-equalizer-window");
         window.set_title(Some("Еквалайзер"));
-        window.set_transient_for(Some(parent));
-        window.set_destroy_with_parent(true);
+        window.set_modal(false);
         window.set_default_size(600, 400);
         window.set_resizable(false);
 
@@ -494,6 +496,10 @@ impl EqualizerWindow {
 
     pub fn present(&self) {
         self.window.present();
+    }
+
+    pub fn destroy(&self) {
+        self.window.destroy();
     }
 }
 

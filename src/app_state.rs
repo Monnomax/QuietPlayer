@@ -5,7 +5,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::playback::RepeatMode;
+use crate::playback::{RepeatMode, ReplayGainMode};
 
 const STATE_VERSION: &str = "1";
 
@@ -25,6 +25,10 @@ pub struct AppState {
     pub alphabet_search_enabled: bool,
     pub equalizer_enabled: bool,
     pub equalizer_gains_db: [f32; 10],
+    pub replay_gain_mode: ReplayGainMode,
+    pub replay_gain_prevent_clipping: bool,
+    pub fade_pause_resume_enabled: bool,
+    pub fade_seek_enabled: bool,
     pub sort_criteria: SortState,
     // Legacy primary-key fields are kept synchronized for compatibility.
     pub sort_column: Option<String>,
@@ -59,6 +63,10 @@ impl Default for AppState {
             alphabet_search_enabled: true,
             equalizer_enabled: false,
             equalizer_gains_db: [0.0; 10],
+            replay_gain_mode: ReplayGainMode::Off,
+            replay_gain_prevent_clipping: true,
+            fade_pause_resume_enabled: true,
+            fade_seek_enabled: true,
             sort_criteria: Vec::new(),
             sort_column: None,
             sort_ascending: true,
@@ -136,6 +144,20 @@ impl AppState {
                 .unwrap_or(true),
             equalizer_enabled: values.get("equalizer_enabled").copied() == Some("true"),
             equalizer_gains_db: parse_equalizer_gains(values.get("equalizer_gains_db").copied()),
+            replay_gain_mode: ReplayGainMode::from_key(values.get("replay_gain_mode").copied()),
+            replay_gain_prevent_clipping: values
+                .get("replay_gain_prevent_clipping")
+                .copied()
+                .map(|value| value == "true")
+                .unwrap_or(true),
+            fade_pause_resume_enabled: values
+                .get("fade_pause_resume_enabled")
+                .map(|value| *value == "true")
+                .unwrap_or(true),
+            fade_seek_enabled: values
+                .get("fade_seek_enabled")
+                .map(|value| *value == "true")
+                .unwrap_or(true),
             sort_criteria: sort_criteria.clone(),
             sort_column: primary_sort.as_ref().map(|(column, _)| column.clone()),
             sort_ascending: primary_sort
@@ -274,8 +296,9 @@ impl AppState {
             .map(|gain| format!("{gain:.1}"))
             .collect::<Vec<_>>()
             .join(",");
+        let replay_gain_mode = self.replay_gain_mode.as_key();
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\nsidebar_special_selection={sidebar_special_selection}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nreplay_gain_mode={replay_gain_mode}\nreplay_gain_prevent_clipping={}\nfade_pause_resume_enabled={}\nfade_seek_enabled={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\nsidebar_special_selection={sidebar_special_selection}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,
@@ -283,6 +306,9 @@ impl AppState {
             self.alphabet_search_enabled,
             self.equalizer_enabled,
             equalizer_gains_db,
+            self.replay_gain_prevent_clipping,
+            self.fade_pause_resume_enabled,
+            self.fade_seek_enabled,
             self.ignore_articles_in_artist_sorting,
             self.sort_ascending,
             self.last_position_ms,

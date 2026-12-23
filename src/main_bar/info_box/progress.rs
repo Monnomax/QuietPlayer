@@ -35,7 +35,7 @@ impl TrackProgress {
         click.connect_released(move |_, _, x, _| {
             let width = bar_for_click.width();
             if width > 0 && controller_for_click.snapshot().duration.is_some() {
-                controller_for_click.seek_fraction(x / f64::from(width));
+                controller_for_click.seek_fraction_with_fade(x / f64::from(width));
             }
         });
         bar.add_controller(click);
@@ -49,7 +49,7 @@ impl TrackProgress {
                 return glib::Propagation::Proceed;
             }
             // GTK reports an upward wheel notch as a negative delta.
-            controller.seek_relative(if dy < 0.0 { 5 } else { -5 });
+            controller.seek_relative_with_fade(if dy < 0.0 { 5 } else { -5 });
             glib::Propagation::Stop
         });
         bar.add_controller(scroll);
