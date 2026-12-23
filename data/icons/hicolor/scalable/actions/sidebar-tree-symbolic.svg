@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="16"
+   height="16"
+   version="1.1"
+   id="svg1"
+   sodipodi:docname="sidebar-tree-symbolic.svg"
+   inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs1" />
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="33"
+     inkscape:cx="7.9848485"
+     inkscape:cy="8"
+     inkscape:window-width="1366"
+     inkscape:window-height="731"
+     inkscape:window-x="0"
+     inkscape:window-y="0"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg1" />
+  <path
+     d="M 3.426625,0 C 1.3533672,0 1.167425,2.812572 2.855197,3.337028 v 6.948692 1.14286 c 0,1.89942 1.529142,3.42856 3.4285702,3.42856 h 1.1428578 2.28572 1.24102 C 11.153925,15.48556 11.686025,16 12.569485,16 c 2.28572,0 2.28572,-3.42858 0,-3.42858 -0.883429,0 -1.41554,0.51446 -1.61612,1.14286 H 9.712345 7.426625 6.2837672 c -1.2662842,0 -2.2857142,-1.01942 -2.2857142,-2.2857 v -1.14286 h 4.6696002 c 0.2005498,0.6284 0.7326698,1.14286 1.6161118,1.14286 2.28572,0 2.28572,-3.42858 0,-3.42858 C 9.400354,8 8.868225,8.514446 8.6676532,9.142858 H 3.998053 V 5.714286 h 6.955312 c 0.20056,0.628412 0.73266,1.142856 1.61612,1.142856 2.28572,0 2.28572,-3.42857 0,-3.42857 -0.883429,0 -1.41554,0.514446 -1.61612,1.142856 H 3.998053 v -1.2344 C 5.685825,2.812582 5.499883,0 3.426625,0 Z m 0,1.142858 c 0.761908,0 0.761908,1.142856 0,1.142856 -0.761908,0 -0.761908,-1.142856 0,-1.142856 z m 9.14286,3.42857 c 0.76191,0 0.76191,1.142858 0,1.142858 -0.76191,0 -0.76191,-1.142858 0,-1.142858 z m -2.28572,4.57143 c 0.76191,0 0.76191,1.142862 0,1.142862 -0.761909,0 -0.761909,-1.142862 0,-1.142862 z m 2.28572,4.571422 c 0.76191,0 0.76191,1.14286 0,1.14286 -0.76191,0 -0.76191,-1.14286 0,-1.14286 z"
+     fill="#363636"
+     stroke-width="1.0079"
+     style="paint-order:stroke fill markers"
+     id="path1" />
+</svg>
