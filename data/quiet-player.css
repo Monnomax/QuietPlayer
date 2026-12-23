@@ -297,7 +297,7 @@ window.light button.quiet-player-sidebar-item {
 }
 
 window.dark button.quiet-player-sidebar-item-selected {
-    background-color: rgba(255, 255, 255, 0.10);
+    background-color: rgba(255, 255, 255, 0.1);
     color: #969696;
 }
 
@@ -339,19 +339,25 @@ window.light .quiet-player-sidebar-artist-row:hover {
     background-color: rgba(0, 0, 0, 0.05);
 }
 
-window.dark .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected {
-    background-color: rgba(255, 255, 255, 0.10);
+window.dark
+    .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected {
+    background-color: rgba(255, 255, 255, 0.1);
 }
 
-window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected {
+window.light
+    .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected {
     background-color: rgba(80, 60, 130, 0.12);
 }
 
-window.dark .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected button {
+window.dark
+    .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected
+    button {
     color: #b4b4b4;
 }
 
-window.light .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected button {
+window.light
+    .quiet-player-sidebar-artist-row.quiet-player-sidebar-item-selected
+    button {
     color: #252529;
 }
 
@@ -439,7 +445,6 @@ window.light .quiet-player-column-header .quiet-player-column-sort-icon {
     color: #55555c;
 }
 
-
 .quiet-player-column-resize-handle {
     min-width: 9px;
     background-color: transparent;
@@ -503,12 +508,18 @@ window.light .quiet-player-track-list > row:hover > .quiet-player-track-row {
 }
 
 window.dark .quiet-player-track-list > row:selected > .quiet-player-track-row,
-window.dark .quiet-player-track-list > row:selected:hover > .quiet-player-track-row {
+window.dark
+    .quiet-player-track-list
+    > row:selected:hover
+    > .quiet-player-track-row {
     background-color: rgba(255, 255, 255, 0.03);
 }
 
 window.light .quiet-player-track-list > row:selected > .quiet-player-track-row,
-window.light .quiet-player-track-list > row:selected:hover > .quiet-player-track-row {
+window.light
+    .quiet-player-track-list
+    > row:selected:hover
+    > .quiet-player-track-row {
     background-color: rgba(70, 70, 78, 0.14);
 }
 
@@ -533,7 +544,6 @@ window.dark .quiet-player-empty-hint {
 window.light .quiet-player-empty-hint {
     color: rgba(95, 95, 103, 1);
 }
-
 
 /* SideBar full-width TrackList-style rows */
 .quiet-player-sidebar-row {
@@ -579,22 +589,24 @@ window.light .quiet-player-sidebar-row:hover {
 }
 
 window.dark .quiet-player-sidebar-row.quiet-player-sidebar-item-selected {
-    background-color: rgba(255, 255, 255, 0.10);
+    background-color: rgba(255, 255, 255, 0.1);
 }
 
 window.light .quiet-player-sidebar-row.quiet-player-sidebar-item-selected {
     background-color: rgba(80, 60, 130, 0.12);
 }
 
-window.dark .quiet-player-sidebar-row.quiet-player-sidebar-item-selected button {
+window.dark
+    .quiet-player-sidebar-row.quiet-player-sidebar-item-selected
+    button {
     color: #b4b4b4;
 }
 
-window.light .quiet-player-sidebar-row.quiet-player-sidebar-item-selected button {
+window.light
+    .quiet-player-sidebar-row.quiet-player-sidebar-item-selected
+    button {
     color: #252529;
 }
-
-
 
 /* ---------------------------- Ten-band EQ --------------------------- */
 
@@ -624,7 +636,7 @@ window.light .quiet-player-equalizer {
 .quiet-player-equalizer-value {
     font-size: 11px;
     font-weight: 600;
-    }
+}
 
 .quiet-player-equalizer-frequency {
     font-size: 11px;

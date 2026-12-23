@@ -50,6 +50,7 @@ pub fn run() -> glib::ExitCode {
         let state = app_state.borrow();
         controller.restore_modes(state.shuffle_enabled, state.repeat_mode);
         controller.restore_equalizer(state.equalizer_enabled, state.equalizer_gains_db);
+        controller.set_balance_percent(state.balance_percent);
         controller.restore_replay_gain(state.replay_gain_mode, state.replay_gain_prevent_clipping);
     }
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
@@ -744,6 +745,22 @@ fn show_window(
         }
     });
 
+    let initial_balance_percent = app_state.borrow().balance_percent;
+    let controller_for_balance = Rc::clone(&controller);
+    let app_state_for_balance = Rc::clone(&app_state);
+    let on_balance_changed: Rc<dyn Fn(i32)> = Rc::new(move |percent| {
+        let percent = percent.clamp(-100, 100);
+        controller_for_balance.set_balance_percent(percent);
+        let result = {
+            let mut state = app_state_for_balance.borrow_mut();
+            state.balance_percent = percent;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти баланс каналів: {error}");
+        }
+    });
+
     let settings_window = SettingsWindow::new(
         app,
         track_list.auto_column_width_enabled(),
@@ -792,6 +809,8 @@ fn show_window(
         on_replay_gain_mode_changed,
         initial_replay_gain_prevent_clipping,
         on_replay_gain_prevent_clipping_changed,
+        initial_balance_percent,
+        on_balance_changed,
         Rc::clone(&sidebar_template_collection),
         Rc::clone(&on_sidebar_templates_changed),
     );

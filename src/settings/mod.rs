@@ -38,6 +38,8 @@ impl SettingsWindow {
         on_replay_gain_mode_changed: Rc<dyn Fn(ReplayGainMode)>,
         replay_gain_prevent_clipping: bool,
         on_replay_gain_prevent_clipping_changed: Rc<dyn Fn(bool)>,
+        balance_percent: i32,
+        on_balance_changed: Rc<dyn Fn(i32)>,
         sidebar_templates: Rc<RefCell<SidebarTemplateCollection>>,
         on_sidebar_templates_changed: Rc<dyn Fn()>,
     ) -> Self {
@@ -170,6 +172,31 @@ impl SettingsWindow {
         });
         replay_gain_group.add(&clipping_row);
         playback_page.add(&replay_gain_group);
+
+        let balance_group = adw::PreferencesGroup::new();
+        balance_group.set_title("Баланс");
+        balance_group.set_description(Some(
+            "Змінює співвідношення рівнів лівого та правого стереоканалів.",
+        ));
+
+        let balance_row = adw::ActionRow::new();
+        balance_row.set_title("Лівий / правий канал");
+        balance_row.set_subtitle("−100 — лише лівий · 0 — центр · +100 — лише правий");
+        let balance_scale =
+            gtk::Scale::with_range(gtk::Orientation::Horizontal, -100.0, 100.0, 1.0);
+        balance_scale.set_draw_value(true);
+        balance_scale.set_digits(0);
+        balance_scale.set_hexpand(true);
+        balance_scale.set_size_request(260, -1);
+        balance_scale.set_valign(gtk::Align::Center);
+        balance_scale.set_value(balance_percent.clamp(-100, 100) as f64);
+        balance_scale.connect_value_changed(move |scale| {
+            on_balance_changed(scale.value().round() as i32);
+        });
+        balance_row.add_suffix(&balance_scale);
+        balance_row.set_activatable_widget(Some(&balance_scale));
+        balance_group.add(&balance_row);
+        playback_page.add(&balance_group);
 
         // Keep the content pages in a stack; the split view provides GNOME-style navigation.
         let stack = gtk::Stack::new();

@@ -1,3 +1,4 @@
+mod balance;
 mod engine;
 pub(crate) mod equalizer;
 mod fade;
