@@ -15,7 +15,10 @@ use crate::media::library::TrackInfo;
 use crate::side_bar::SidebarSelection;
 use crate::sidebar_template::TagFilter;
 use column_header::ColumnHeader;
-pub(crate) use columns::{artist_initial_for_sort, compare_artist_names_for_sort};
+pub(crate) use columns::{
+    artist_initial_for_sort, compare_artist_names_for_sort,
+    compare_tracks_for_sort_criteria_with_options,
+};
 use columns::{column_value, load_visible_columns, visible_specs};
 
 const TRACK_ROW_HEIGHT: i32 = 34;

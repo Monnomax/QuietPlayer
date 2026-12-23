@@ -12,6 +12,7 @@ use adw::prelude::*;
 use crate::media::library::TrackInfo;
 use crate::media::library_stats::{LibraryStatsStore, TrackStats};
 use crate::sidebar_template::{AudioTag, SidebarLevel, SidebarTemplate, SortDirection, TagFilter};
+use crate::track_list::compare_tracks_for_sort_criteria_with_options;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SidebarMode {
@@ -486,6 +487,7 @@ impl SideBar {
     }
 }
 
+// quiet-player-sidebar-metadata-sort-v1
 fn build_tree<'a>(
     tracks: &[&'a TrackInfo],
     levels: &[SidebarLevel],
@@ -512,9 +514,70 @@ fn build_tree<'a>(
             .push(track);
     }
 
-    let mut nodes = groups
+    // Album and Title are ordered by the same metadata keys as TrackList.
+    // Other tags retain their normal value/artist-name comparison.
+    let sort_column = match level.tag {
+        AudioTag::Album => Some("album"),
+        AudioTag::Title => Some("title"),
+        _ => None,
+    };
+    // Choose a stable representative for every group using the ascending
+    // TrackList key. The current level direction is applied only when groups
+    // are compared with one another.
+    let representative_criteria = sort_column.map(|column| vec![(column.to_owned(), true)]);
+    let ordering_criteria = sort_column.map(|column| {
+        vec![(
+            column.to_owned(),
+            level.direction == SortDirection::Ascending,
+        )]
+    });
+    let mut groups = groups
         .into_values()
-        .map(|(value, members)| SidebarNode {
+        .map(|(value, members)| {
+            let representative = representative_criteria.as_ref().and_then(|criteria| {
+                members.iter().copied().min_by(|left, right| {
+                    compare_tracks_for_sort_criteria_with_options(
+                        left,
+                        right,
+                        criteria,
+                        ignore_articles_in_artist_sorting,
+                    )
+                })
+            });
+            (value, members, representative)
+        })
+        .collect::<Vec<_>>();
+
+    let ignore_articles = ignore_articles_in_artist_sorting && level.tag.is_artist_name();
+    groups.sort_by(
+        |(left_value, _, left_track), (right_value, _, right_track)| match (
+            *left_track,
+            *right_track,
+            ordering_criteria.as_ref(),
+        ) {
+            (Some(left), Some(right), Some(criteria)) => {
+                compare_tracks_for_sort_criteria_with_options(
+                    left,
+                    right,
+                    criteria,
+                    ignore_articles_in_artist_sorting,
+                )
+            }
+            _ => {
+                let order = level
+                    .tag
+                    .compare_values(left_value, right_value, ignore_articles);
+                match level.direction {
+                    SortDirection::Ascending => order,
+                    SortDirection::Descending => order.reverse(),
+                }
+            }
+        },
+    );
+
+    let nodes = groups
+        .into_iter()
+        .map(|(value, members, _representative)| SidebarNode {
             label: if value.is_empty() {
                 level.tag.unknown_label().to_owned()
             } else {
@@ -530,17 +593,6 @@ fn build_tree<'a>(
         })
         .collect::<Vec<_>>();
 
-    let ignore_articles = ignore_articles_in_artist_sorting && level.tag.is_artist_name();
-    nodes.sort_by(|left, right| {
-        let order =
-            level
-                .tag
-                .compare_values(&left.filter.value, &right.filter.value, ignore_articles);
-        match level.direction {
-            SortDirection::Ascending => order,
-            SortDirection::Descending => order.reverse(),
-        }
-    });
     nodes
 }
 
@@ -1266,6 +1318,141 @@ mod builtin_sidebar_tests {
                 tracks[0].path.clone(),
                 tracks[1].path.clone(),
                 tracks[2].path.clone()
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod metadata_sorting_tests {
+    use super::build_tree;
+    use crate::media::library::TrackInfo;
+    use crate::sidebar_template::{AudioTag, SidebarLevel, SortDirection};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    fn track(
+        title: &str,
+        album: &str,
+        track_number: Option<u32>,
+        disc_number: Option<u32>,
+        year: Option<&str>,
+    ) -> TrackInfo {
+        let mut metadata = HashMap::new();
+        if let Some(year) = year {
+            metadata.insert("year_date".to_owned(), year.to_owned());
+        }
+        TrackInfo {
+            path: PathBuf::from(format!("/music/{title}.flac")),
+            title: title.to_owned(),
+            artist: "Artist".to_owned(),
+            album: album.to_owned(),
+            track_number,
+            disc_number,
+            metadata,
+            duration: "3:00".to_owned(),
+        }
+    }
+
+    fn labels(nodes: &[super::SidebarNode]) -> Vec<String> {
+        nodes.iter().map(|node| node.label.clone()).collect()
+    }
+
+    #[test]
+    fn album_nodes_follow_release_year_and_keep_undated_albums_last() {
+        let tracks = vec![
+            track(
+                "New release",
+                "A Newer Album",
+                Some(1),
+                Some(1),
+                Some("2010"),
+            ),
+            track(
+                "Old release",
+                "Z Older Album",
+                Some(1),
+                Some(1),
+                Some("1980"),
+            ),
+            track(
+                "Unknown year",
+                "M Album Without Year",
+                Some(1),
+                Some(1),
+                None,
+            ),
+        ];
+        let refs = tracks.iter().collect::<Vec<_>>();
+
+        let ascending = build_tree(
+            &refs,
+            &[SidebarLevel::new(AudioTag::Album, SortDirection::Ascending)],
+            0,
+            false,
+        );
+        assert_eq!(
+            labels(&ascending),
+            vec!["Z Older Album", "A Newer Album", "M Album Without Year"]
+        );
+
+        let descending = build_tree(
+            &refs,
+            &[SidebarLevel::new(
+                AudioTag::Album,
+                SortDirection::Descending,
+            )],
+            0,
+            false,
+        );
+        assert_eq!(
+            labels(&descending),
+            vec!["A Newer Album", "Z Older Album", "M Album Without Year"]
+        );
+    }
+
+    #[test]
+    fn title_nodes_follow_disc_and_track_numbers_not_title_text() {
+        let tracks = vec![
+            track("Alpha track ten", "Album", Some(10), Some(1), None),
+            track("Zulu track two", "Album", Some(2), Some(1), None),
+            track("Beta disc two track one", "Album", Some(1), Some(2), None),
+            track("Middle without number", "Album", None, Some(1), None),
+        ];
+        let refs = tracks.iter().collect::<Vec<_>>();
+
+        let ascending = build_tree(
+            &refs,
+            &[SidebarLevel::new(AudioTag::Title, SortDirection::Ascending)],
+            0,
+            false,
+        );
+        assert_eq!(
+            labels(&ascending),
+            vec![
+                "Zulu track two",
+                "Alpha track ten",
+                "Middle without number",
+                "Beta disc two track one",
+            ]
+        );
+
+        let descending = build_tree(
+            &refs,
+            &[SidebarLevel::new(
+                AudioTag::Title,
+                SortDirection::Descending,
+            )],
+            0,
+            false,
+        );
+        assert_eq!(
+            labels(&descending),
+            vec![
+                "Beta disc two track one",
+                "Alpha track ten",
+                "Zulu track two",
+                "Middle without number",
             ]
         );
     }
