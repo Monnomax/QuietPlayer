@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -8,36 +8,56 @@ use adw::gtk;
 use adw::prelude::*;
 
 use crate::media::library::TrackInfo;
+use crate::sidebar_template::{AudioTag, SidebarLevel, SidebarTemplate, SortDirection, TagFilter};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SidebarState {
-    artists: BTreeMap<String, ArtistGroup>,
-    selected_artist: Option<String>,
-    selected_album: Option<String>,
+    roots: Vec<SidebarNode>,
+    selected_path: Vec<TagFilter>,
     selected_initial: Option<String>,
+    expanded_paths: HashSet<String>,
+    // Compatibility with the v1 app-state.ini representation. In the built-in
+    // template these are the lower-case keys of expanded album artists.
     expanded_artists: HashSet<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct NavigationState {
+    // Legacy fields remain available so older app-state.ini data can be migrated.
     pub selected_artist: Option<String>,
     pub selected_album: Option<String>,
     pub selected_initial: Option<String>,
     pub expanded_artists: HashSet<String>,
     pub scroll_value: f64,
+    pub(crate) selected_path: Vec<TagFilter>,
+    pub(crate) expanded_paths: HashSet<String>,
 }
 
-#[derive(Clone, Default)]
-struct AlbumGroup {
-    filter_value: String,
-    display_name: String,
+impl NavigationState {
+    pub(crate) fn from_legacy(
+        selected_artist: Option<String>,
+        selected_album: Option<String>,
+        selected_initial: Option<String>,
+        expanded_artists: HashSet<String>,
+        scroll_value: f64,
+    ) -> Self {
+        Self {
+            selected_artist,
+            selected_album,
+            selected_initial,
+            expanded_artists,
+            scroll_value,
+            selected_path: Vec::new(),
+            expanded_paths: HashSet::new(),
+        }
+    }
 }
 
-#[derive(Clone, Default)]
-struct ArtistGroup {
-    filter_value: String,
-    display_name: String,
-    albums: BTreeMap<String, AlbumGroup>,
+#[derive(Clone, Debug)]
+struct SidebarNode {
+    filter: TagFilter,
+    label: String,
+    children: Vec<SidebarNode>,
 }
 
 #[derive(Clone)]
@@ -48,7 +68,9 @@ pub struct SideBar {
     alphabet_search: gtk::FlowBox,
     alphabet_search_enabled: Rc<Cell<bool>>,
     state: Rc<RefCell<SidebarState>>,
-    on_filter_changed: Rc<dyn Fn(Option<String>, Option<String>)>,
+    tracks: Rc<RefCell<Vec<TrackInfo>>>,
+    template: Rc<RefCell<SidebarTemplate>>,
+    on_filter_changed: Rc<dyn Fn(Vec<TagFilter>)>,
     ignore_articles_in_artist_sorting: Rc<Cell<bool>>,
 }
 
@@ -59,7 +81,7 @@ impl SideBar {
         alphabet_search_enabled: bool,
     ) -> Self
     where
-        F: Fn(Option<String>, Option<String>) + 'static,
+        F: Fn(Vec<TagFilter>) + 'static,
     {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_size_request(300, -1);
@@ -98,7 +120,6 @@ impl SideBar {
         scrolled.set_vexpand(true);
         scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
 
-        // Match TrackList: full-width rows with no gaps or inner list margins.
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.set_hexpand(true);
         content.set_halign(gtk::Align::Fill);
@@ -112,6 +133,8 @@ impl SideBar {
             alphabet_search,
             alphabet_search_enabled: Rc::new(Cell::new(alphabet_search_enabled)),
             state: Rc::new(RefCell::new(SidebarState::default())),
+            tracks: Rc::new(RefCell::new(Vec::new())),
+            template: Rc::new(RefCell::new(SidebarTemplate::default())),
             on_filter_changed: Rc::new(on_filter_changed),
             ignore_articles_in_artist_sorting: Rc::new(Cell::new(
                 ignore_articles_in_artist_sorting,
@@ -125,24 +148,57 @@ impl SideBar {
         &self.root
     }
 
+    #[allow(dead_code)]
+    pub fn template(&self) -> SidebarTemplate {
+        self.template.borrow().clone()
+    }
+
+    /// Rebuilds the same generic tree for a different sequence of tags.
+    /// This is the entry point used by the template manager in the next stage.
+    #[allow(dead_code)]
+    pub fn set_template(&self, template: SidebarTemplate) -> bool {
+        if !template.validate() {
+            return false;
+        }
+        if *self.template.borrow() == template {
+            return true;
+        }
+        *self.template.borrow_mut() = template;
+        {
+            let mut state = self.state.borrow_mut();
+            state.selected_path.clear();
+            state.selected_initial = None;
+            state.expanded_paths.clear();
+            state.expanded_artists.clear();
+        }
+        self.rebuild_tree();
+        self.rebuild();
+        (self.on_filter_changed)(Vec::new());
+        true
+    }
+
     pub fn set_ignore_articles_in_artist_sorting(&self, enabled: bool) {
         if self.ignore_articles_in_artist_sorting.replace(enabled) != enabled {
-            let mut state = self.state.borrow_mut();
-            if state.selected_initial.as_deref().is_some_and(|selected| {
-                selected != "*"
-                    && !state.artists.values().any(|artist| {
-                        artist_group_initial(artist, enabled).as_deref() == Some(selected)
-                    })
-            }) {
-                state.selected_initial = None;
+            self.rebuild_tree();
+            let selected_initial = self.state.borrow().selected_initial.clone();
+            if let Some(selected_initial) =
+                selected_initial.as_deref().filter(|value| *value != "*")
+            {
+                let tag = self.template.borrow().levels[0].tag;
+                let ignore = enabled && tag.is_artist_name();
+                let has_initial = self.state.borrow().roots.iter().any(|node| {
+                    initial_for_value(tag, &node.filter.value, ignore).as_deref()
+                        == Some(selected_initial)
+                });
+                if !has_initial {
+                    self.state.borrow_mut().selected_initial = None;
+                }
             }
-            drop(state);
             self.rebuild();
         }
     }
 
     pub fn set_alphabet_search_enabled(&self, enabled: bool) {
-        // quiet-player-alphabet-search-hide-title
         let mut child = self.root.first_child();
         while let Some(widget) = child {
             let next = widget.next_sibling();
@@ -161,32 +217,63 @@ impl SideBar {
         }
     }
 
-    /// Captures the complete navigation context at the moment a track is activated.
     pub fn capture_navigation_state(&self) -> NavigationState {
         let state = self.state.borrow();
+        let selected_artist = state
+            .selected_path
+            .first()
+            .filter(|filter| filter.tag.is_artist_name())
+            .map(|filter| filter.value.clone());
+        let selected_album = state
+            .selected_path
+            .iter()
+            .find(|filter| filter.tag == AudioTag::Album)
+            .map(|filter| filter.value.clone());
+
         NavigationState {
-            selected_artist: state.selected_artist.clone(),
-            selected_album: state.selected_album.clone(),
+            selected_artist,
+            selected_album,
             selected_initial: state.selected_initial.clone(),
             expanded_artists: state.expanded_artists.clone(),
             scroll_value: self.scrolled.vadjustment().value(),
+            selected_path: state.selected_path.clone(),
+            expanded_paths: state.expanded_paths.clone(),
         }
     }
 
-    /// Restores the SideBar selection and the scroll position captured at playback start.
     pub fn restore_navigation_state(&self, navigation: &NavigationState) {
+        let selected_path = if navigation.selected_path.is_empty() {
+            let mut legacy_path = Vec::new();
+            if let Some(artist) = navigation.selected_artist.as_deref() {
+                legacy_path.push(TagFilter::new(AudioTag::AlbumArtist, artist));
+                if let Some(album) = navigation.selected_album.as_deref() {
+                    legacy_path.push(TagFilter::new(AudioTag::Album, album));
+                }
+            }
+            legacy_path
+        } else {
+            navigation.selected_path.clone()
+        };
+
+        let expanded_paths = if navigation.expanded_paths.is_empty() {
+            navigation
+                .expanded_artists
+                .iter()
+                .map(|artist| path_key(&[TagFilter::new(AudioTag::AlbumArtist, artist)]))
+                .collect()
+        } else {
+            navigation.expanded_paths.clone()
+        };
+
         {
             let mut state = self.state.borrow_mut();
-            state.selected_artist = navigation.selected_artist.clone();
-            state.selected_album = navigation.selected_album.clone();
+            state.selected_path = selected_path.clone();
             state.selected_initial = navigation.selected_initial.clone();
+            state.expanded_paths = expanded_paths;
             state.expanded_artists = navigation.expanded_artists.clone();
         }
         self.rebuild();
-        (self.on_filter_changed)(
-            navigation.selected_artist.clone(),
-            navigation.selected_album.clone(),
-        );
+        (self.on_filter_changed)(selected_path);
 
         let adjustment = self.scrolled.vadjustment();
         let requested_value = navigation.scroll_value;
@@ -204,129 +291,187 @@ impl SideBar {
             });
     }
 
-    /// Clears every library-navigation selection before jumping to a playing track.
     pub fn clear_all_selections(&self) {
         let changed = {
             let mut state = self.state.borrow_mut();
-            let changed = state.selected_artist.is_some()
-                || state.selected_album.is_some()
-                || state.selected_initial.is_some();
-            state.selected_artist = None;
-            state.selected_album = None;
+            let changed = !state.selected_path.is_empty() || state.selected_initial.is_some();
+            state.selected_path.clear();
             state.selected_initial = None;
             changed
         };
         if changed {
             self.rebuild();
         }
-        (self.on_filter_changed)(None, None);
+        (self.on_filter_changed)(Vec::new());
     }
 
     pub fn set_tracks(&self, tracks: &[TrackInfo]) {
-        let artists = build_artist_groups(tracks);
-        let ignore_articles = self.ignore_articles_in_artist_sorting.get();
-        let reset_filter = {
-            let mut state = self.state.borrow_mut();
-            state.artists = artists;
+        *self.tracks.borrow_mut() = tracks.to_vec();
+        self.rebuild_tree();
 
-            if state.selected_initial.as_deref().is_some_and(|selected| {
-                selected != "*"
-                    && !state.artists.values().any(|artist| {
-                        artist_group_initial(artist, ignore_articles).as_deref() == Some(selected)
-                    })
+        let selected_path = self.state.borrow().selected_path.clone();
+        let selection_exists =
+            selected_path.is_empty() || find_node(&self.state.borrow().roots, &selected_path);
+        if !selection_exists {
+            self.state.borrow_mut().selected_path.clear();
+            (self.on_filter_changed)(Vec::new());
+        }
+
+        let initial = self.state.borrow().selected_initial.clone();
+        if let Some(initial) = initial.as_deref().filter(|value| *value != "*") {
+            let tag = self.template.borrow().levels[0].tag;
+            let ignore = self.ignore_articles_in_artist_sorting.get() && tag.is_artist_name();
+            if !self.state.borrow().roots.iter().any(|node| {
+                initial_for_value(tag, &node.filter.value, ignore).as_deref() == Some(initial)
             }) {
-                state.selected_initial = None;
+                self.state.borrow_mut().selected_initial = None;
             }
-
-            let selection_exists = match state.selected_artist.as_deref() {
-                Some(artist) => state
-                    .artists
-                    .get(&artist.to_lowercase())
-                    .is_some_and(|group| {
-                        state.selected_album.as_deref().map_or(true, |album| {
-                            group.albums.contains_key(&album.to_lowercase())
-                        })
-                    }),
-                None => true,
-            };
-            if !selection_exists {
-                state.selected_artist = None;
-                state.selected_album = None;
-                true
-            } else {
-                false
-            }
-        };
-
-        if reset_filter {
-            (self.on_filter_changed)(None, None);
         }
         self.rebuild();
     }
 
+    fn rebuild_tree(&self) {
+        let template = self.template.borrow().clone();
+        let tracks = self.tracks.borrow();
+        let refs = tracks.iter().collect::<Vec<_>>();
+        let ignore = self.ignore_articles_in_artist_sorting.get();
+        let roots = build_tree(&refs, &template.levels, 0, ignore);
+        self.state.borrow_mut().roots = roots;
+    }
+
     fn rebuild(&self) {
-        rebuild_alphabet_search(
+        let template = self.template.borrow().clone();
+        let ignore = self.ignore_articles_in_artist_sorting.get();
+        rebuild_views(
+            &self.content,
             &self.alphabet_search,
-            &self.content,
             &self.state,
             &self.on_filter_changed,
-            self.ignore_articles_in_artist_sorting.get(),
-            self.alphabet_search_enabled.get(),
-        );
-        rebuild_content(
-            &self.content,
-            &self.state,
-            &self.on_filter_changed,
-            self.ignore_articles_in_artist_sorting.get(),
+            &template,
+            ignore,
             self.alphabet_search_enabled.get(),
         );
     }
 }
 
-fn build_artist_groups(tracks: &[TrackInfo]) -> BTreeMap<String, ArtistGroup> {
-    let mut artists = BTreeMap::<String, ArtistGroup>::new();
+fn build_tree<'a>(
+    tracks: &[&'a TrackInfo],
+    levels: &[SidebarLevel],
+    depth: usize,
+    ignore_articles_in_artist_sorting: bool,
+) -> Vec<SidebarNode> {
+    let Some(level) = levels.get(depth).copied() else {
+        return Vec::new();
+    };
 
+    let mut groups = HashMap::<String, (String, Vec<&TrackInfo>)>::new();
     for track in tracks {
-        let artist_value = track_artist(track).trim().to_owned();
-        let artist_key = artist_value.to_lowercase();
-        let artist_display = if artist_value.is_empty() {
-            "Невідомий виконавець".to_owned()
-        } else {
-            artist_value.clone()
-        };
-
-        let artist = artists
-            .entry(artist_key.clone())
-            .or_insert_with(|| ArtistGroup {
-                filter_value: artist_value,
-                display_name: artist_display,
-                ..ArtistGroup::default()
-            });
-
-        let album_value = track.album.trim().to_owned();
-        let album_key = album_value.to_lowercase();
-        let album_display = if album_value.is_empty() {
-            "Невідомий альбом".to_owned()
-        } else {
-            album_value.clone()
-        };
-        artist
-            .albums
-            .entry(album_key)
-            .or_insert_with(|| AlbumGroup {
-                filter_value: album_value,
-                display_name: album_display,
-                ..AlbumGroup::default()
-            });
+        let value = level
+            .tag
+            .value_for(track)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let key = value.to_lowercase();
+        groups
+            .entry(key)
+            .or_insert_with(|| (value.clone(), Vec::new()))
+            .1
+            .push(track);
     }
 
-    artists
+    let mut nodes = groups
+        .into_values()
+        .map(|(value, members)| SidebarNode {
+            label: if value.is_empty() {
+                level.tag.unknown_label().to_owned()
+            } else {
+                value.clone()
+            },
+            filter: TagFilter::new(level.tag, value),
+            children: build_tree(
+                &members,
+                levels,
+                depth + 1,
+                ignore_articles_in_artist_sorting,
+            ),
+        })
+        .collect::<Vec<_>>();
+
+    let ignore_articles = ignore_articles_in_artist_sorting && level.tag.is_artist_name();
+    nodes.sort_by(|left, right| {
+        let order =
+            level
+                .tag
+                .compare_values(&left.filter.value, &right.filter.value, ignore_articles);
+        match level.direction {
+            SortDirection::Ascending => order,
+            SortDirection::Descending => order.reverse(),
+        }
+    });
+    nodes
+}
+
+fn find_node(nodes: &[SidebarNode], path: &[TagFilter]) -> bool {
+    let Some((head, tail)) = path.split_first() else {
+        return true;
+    };
+    nodes
+        .iter()
+        .find(|node| {
+            node.filter.tag == head.tag && node.filter.value.eq_ignore_ascii_case(&head.value)
+        })
+        .is_some_and(|node| tail.is_empty() || find_node(&node.children, tail))
+}
+
+fn path_key(path: &[TagFilter]) -> String {
+    let mut key = String::new();
+    for filter in path {
+        key.push_str(filter.tag.id());
+        key.push(':');
+        for byte in filter.value.to_lowercase().as_bytes() {
+            key.push_str(&format!("{byte:02x}"));
+        }
+        key.push('/');
+    }
+    key
+}
+
+fn rebuild_views(
+    content: &gtk::Box,
+    alphabet_search: &gtk::FlowBox,
+    state: &Rc<RefCell<SidebarState>>,
+    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    template: &SidebarTemplate,
+    ignore_articles_in_artist_sorting: bool,
+    alphabet_search_enabled: bool,
+) {
+    rebuild_alphabet_search(
+        alphabet_search,
+        content,
+        state,
+        on_filter_changed,
+        template,
+        ignore_articles_in_artist_sorting,
+        alphabet_search_enabled,
+    );
+    rebuild_content(
+        content,
+        alphabet_search,
+        state,
+        on_filter_changed,
+        template,
+        ignore_articles_in_artist_sorting,
+        alphabet_search_enabled,
+    );
 }
 
 fn rebuild_content(
     content: &gtk::Box,
+    alphabet_search: &gtk::FlowBox,
     state: &Rc<RefCell<SidebarState>>,
-    on_filter_changed: &Rc<dyn Fn(Option<String>, Option<String>)>,
+    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    template: &SidebarTemplate,
     ignore_articles_in_artist_sorting: bool,
     alphabet_search_enabled: bool,
 ) {
@@ -334,58 +479,48 @@ fn rebuild_content(
         content.remove(&child);
     }
 
-    let (artists, selected_artist, selected_album, selected_initial, expanded) = {
+    let (roots, selected_path, selected_initial, expanded_paths) = {
         let state = state.borrow();
         (
-            state.artists.clone(),
-            state.selected_artist.clone(),
-            state.selected_album.clone(),
+            state.roots.clone(),
+            state.selected_path.clone(),
             state.selected_initial.clone(),
-            state.expanded_artists.clone(),
+            state.expanded_paths.clone(),
         )
     };
+    let supports_alphabet = template
+        .levels
+        .first()
+        .is_some_and(|level| level.tag.supports_alphabet_search());
+    let show_alphabet = alphabet_search_enabled && supports_alphabet;
 
-    let mut artist_entries: Vec<_> = artists.into_iter().collect();
-    artist_entries.sort_by(|(_, left), (_, right)| {
-        crate::track_list::compare_artist_names_for_sort(
-            &left.filter_value,
-            &right.filter_value,
-            ignore_articles_in_artist_sorting,
-        )
-    });
-    if let Some(selected_initial) = selected_initial.as_deref().filter(|value| *value != "*") {
-        artist_entries.retain(|(_, artist)| {
-            artist_group_initial(artist, ignore_articles_in_artist_sorting).as_deref()
-                == Some(selected_initial)
-        });
-    }
-
-    let mut row_index = 0usize;
-    let all_row = sidebar_row(row_index);
-    all_row.set_visible(!alphabet_search_enabled);
-    if !alphabet_search_enabled {
-        row_index += 1;
-    }
-    if selected_artist.is_none() {
+    let all_row = sidebar_row(0);
+    all_row.set_visible(!show_alphabet);
+    if selected_path.is_empty() {
         all_row.add_css_class("quiet-player-sidebar-item-selected");
     }
     let all_button = sidebar_item_button("Усі треки", 0);
     let state_for_all = Rc::clone(state);
     let content_for_all = content.downgrade();
+    let alphabet_for_all = alphabet_search.downgrade();
     let callback_for_all = Rc::clone(on_filter_changed);
+    let template_for_all = template.clone();
     all_button.connect_clicked(move |_| {
         {
             let mut state = state_for_all.borrow_mut();
-            state.selected_artist = None;
-            state.selected_album = None;
+            state.selected_path.clear();
             state.selected_initial = None;
         }
-        callback_for_all(None, None);
-        if let Some(content) = content_for_all.upgrade() {
-            rebuild_content(
+        callback_for_all(Vec::new());
+        if let (Some(content), Some(alphabet)) =
+            (content_for_all.upgrade(), alphabet_for_all.upgrade())
+        {
+            rebuild_views(
                 &content,
+                &alphabet,
                 &state_for_all,
                 &callback_for_all,
+                &template_for_all,
                 ignore_articles_in_artist_sorting,
                 alphabet_search_enabled,
             );
@@ -394,120 +529,165 @@ fn rebuild_content(
     all_row.append(&all_button);
     content.append(&all_row);
 
-    for (artist_key, artist) in artist_entries {
-        let is_expanded = expanded.contains(&artist_key);
-        let artist_is_selected = selected_artist
-            .as_deref()
-            .is_some_and(|value| value.eq_ignore_ascii_case(&artist.filter_value))
-            && selected_album.is_none();
+    let mut row_index = 1usize;
+    let mut parent_path = Vec::new();
+    append_tree_nodes(
+        content,
+        alphabet_search,
+        &roots,
+        0,
+        &mut parent_path,
+        &mut row_index,
+        &selected_path,
+        selected_initial.as_deref(),
+        &expanded_paths,
+        state,
+        on_filter_changed,
+        template,
+        ignore_articles_in_artist_sorting,
+        alphabet_search_enabled,
+    );
+}
 
-        let artist_row = sidebar_row(row_index);
-        row_index += 1;
-        artist_row.add_css_class("quiet-player-sidebar-artist-row");
-        if artist_is_selected {
-            artist_row.add_css_class("quiet-player-sidebar-item-selected");
-        }
-
-        let artist_button = sidebar_item_button(&artist.display_name, 0);
-        artist_button.set_hexpand(true);
-        let filter_artist = artist.filter_value.clone();
-        let state_for_artist = Rc::clone(state);
-        let content_for_artist = content.downgrade();
-        let callback_for_artist = Rc::clone(on_filter_changed);
-        artist_button.connect_clicked(move |_| {
-            {
-                let mut state = state_for_artist.borrow_mut();
-                state.selected_artist = Some(filter_artist.clone());
-                state.selected_album = None;
-            }
-            callback_for_artist(Some(filter_artist.clone()), None);
-            if let Some(content) = content_for_artist.upgrade() {
-                rebuild_content(
-                    &content,
-                    &state_for_artist,
-                    &callback_for_artist,
-                    ignore_articles_in_artist_sorting,
-                    alphabet_search_enabled,
-                );
-            }
-        });
-        artist_row.append(&artist_button);
-
-        let disclosure = gtk::Button::new();
-        let disclosure_icon = sidebar_disclosure_icon(is_expanded);
-        disclosure.set_child(Some(&disclosure_icon));
-        disclosure.set_focusable(false);
-        disclosure.set_has_frame(false);
-        disclosure.add_css_class("flat");
-        disclosure.add_css_class("quiet-player-sidebar-disclosure");
-        let state_for_disclosure = Rc::clone(state);
-        let content_for_disclosure = content.downgrade();
-        let callback_for_disclosure = Rc::clone(on_filter_changed);
-        let disclosure_key = artist_key.clone();
-        disclosure.connect_clicked(move |_| {
-            {
-                let mut state = state_for_disclosure.borrow_mut();
-                if !state.expanded_artists.remove(&disclosure_key) {
-                    state.expanded_artists.insert(disclosure_key.clone());
+#[allow(clippy::too_many_arguments)]
+fn append_tree_nodes(
+    content: &gtk::Box,
+    alphabet_search: &gtk::FlowBox,
+    nodes: &[SidebarNode],
+    depth: usize,
+    parent_path: &mut Vec<TagFilter>,
+    row_index: &mut usize,
+    selected_path: &[TagFilter],
+    selected_initial: Option<&str>,
+    expanded_paths: &HashSet<String>,
+    state: &Rc<RefCell<SidebarState>>,
+    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    template: &SidebarTemplate,
+    ignore_articles_in_artist_sorting: bool,
+    alphabet_search_enabled: bool,
+) {
+    for node in nodes {
+        if depth == 0 {
+            if let Some(initial) = selected_initial.filter(|value| *value != "*") {
+                let tag = template.levels[0].tag;
+                let ignore = ignore_articles_in_artist_sorting && tag.is_artist_name();
+                if initial_for_value(tag, &node.filter.value, ignore).as_deref() != Some(initial) {
+                    continue;
                 }
             }
-            if let Some(content) = content_for_disclosure.upgrade() {
-                rebuild_content(
+        }
+
+        parent_path.push(node.filter.clone());
+        let current_path = parent_path.clone();
+        let key = path_key(&current_path);
+        let is_expanded = expanded_paths.contains(&key);
+
+        let row = sidebar_row(*row_index);
+        *row_index += 1;
+        if depth == 0 {
+            row.add_css_class("quiet-player-sidebar-artist-row");
+        }
+        if current_path == selected_path {
+            row.add_css_class("quiet-player-sidebar-item-selected");
+        }
+
+        let button = sidebar_item_button(&node.label, (depth as i32) * 18);
+        button.set_hexpand(true);
+        if depth > 0 {
+            button.add_css_class("quiet-player-sidebar-album");
+        }
+        let state_for_item = Rc::clone(state);
+        let content_for_item = content.downgrade();
+        let alphabet_for_item = alphabet_search.downgrade();
+        let callback_for_item = Rc::clone(on_filter_changed);
+        let template_for_item = template.clone();
+        let click_path = current_path.clone();
+        button.connect_clicked(move |_| {
+            state_for_item.borrow_mut().selected_path = click_path.clone();
+            callback_for_item(click_path.clone());
+            if let (Some(content), Some(alphabet)) =
+                (content_for_item.upgrade(), alphabet_for_item.upgrade())
+            {
+                rebuild_views(
                     &content,
-                    &state_for_disclosure,
-                    &callback_for_disclosure,
+                    &alphabet,
+                    &state_for_item,
+                    &callback_for_item,
+                    &template_for_item,
                     ignore_articles_in_artist_sorting,
                     alphabet_search_enabled,
                 );
             }
         });
-        artist_row.append(&disclosure);
-        content.append(&artist_row);
+        row.append(&button);
+
+        if !node.children.is_empty() {
+            let disclosure = gtk::Button::new();
+            disclosure.set_child(Some(&sidebar_disclosure_icon(is_expanded)));
+            disclosure.set_focusable(false);
+            disclosure.set_has_frame(false);
+            disclosure.add_css_class("flat");
+            disclosure.add_css_class("quiet-player-sidebar-disclosure");
+            let state_for_disclosure = Rc::clone(state);
+            let content_for_disclosure = content.downgrade();
+            let alphabet_for_disclosure = alphabet_search.downgrade();
+            let callback_for_disclosure = Rc::clone(on_filter_changed);
+            let template_for_disclosure = template.clone();
+            let disclosure_key = key.clone();
+            let root_value = node.filter.value.to_lowercase();
+            let is_root = depth == 0;
+            disclosure.connect_clicked(move |_| {
+                {
+                    let mut state = state_for_disclosure.borrow_mut();
+                    if state.expanded_paths.remove(&disclosure_key) {
+                        if is_root {
+                            state.expanded_artists.remove(&root_value);
+                        }
+                    } else {
+                        state.expanded_paths.insert(disclosure_key.clone());
+                        if is_root {
+                            state.expanded_artists.insert(root_value.clone());
+                        }
+                    }
+                }
+                if let (Some(content), Some(alphabet)) = (
+                    content_for_disclosure.upgrade(),
+                    alphabet_for_disclosure.upgrade(),
+                ) {
+                    rebuild_views(
+                        &content,
+                        &alphabet,
+                        &state_for_disclosure,
+                        &callback_for_disclosure,
+                        &template_for_disclosure,
+                        ignore_articles_in_artist_sorting,
+                        alphabet_search_enabled,
+                    );
+                }
+            });
+            row.append(&disclosure);
+        }
+        content.append(&row);
 
         if is_expanded {
-            for album in artist.albums.into_values() {
-                let album_is_selected = selected_artist
-                    .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(&artist.filter_value))
-                    && selected_album
-                        .as_deref()
-                        .is_some_and(|value| value.eq_ignore_ascii_case(&album.filter_value));
-
-                let album_row = sidebar_row(row_index);
-                row_index += 1;
-                if album_is_selected {
-                    album_row.add_css_class("quiet-player-sidebar-item-selected");
-                }
-
-                let album_button = sidebar_item_button(&album.display_name, 18);
-                album_button.add_css_class("quiet-player-sidebar-album");
-
-                let filter_artist = artist.filter_value.clone();
-                let filter_album = album.filter_value;
-                let state_for_album = Rc::clone(state);
-                let content_for_album = content.downgrade();
-                let callback_for_album = Rc::clone(on_filter_changed);
-                album_button.connect_clicked(move |_| {
-                    {
-                        let mut state = state_for_album.borrow_mut();
-                        state.selected_artist = Some(filter_artist.clone());
-                        state.selected_album = Some(filter_album.clone());
-                    }
-                    callback_for_album(Some(filter_artist.clone()), Some(filter_album.clone()));
-                    if let Some(content) = content_for_album.upgrade() {
-                        rebuild_content(
-                            &content,
-                            &state_for_album,
-                            &callback_for_album,
-                            ignore_articles_in_artist_sorting,
-                            alphabet_search_enabled,
-                        );
-                    }
-                });
-                album_row.append(&album_button);
-                content.append(&album_row);
-            }
+            append_tree_nodes(
+                content,
+                alphabet_search,
+                &node.children,
+                depth + 1,
+                parent_path,
+                row_index,
+                selected_path,
+                None,
+                expanded_paths,
+                state,
+                on_filter_changed,
+                template,
+                ignore_articles_in_artist_sorting,
+                alphabet_search_enabled,
+            );
         }
+        parent_path.pop();
     }
 }
 
@@ -560,36 +740,35 @@ fn sidebar_item_button(label: &str, indent: i32) -> gtk::Button {
     button
 }
 
-fn artist_initial(name: &str, ignore_articles: bool) -> Option<String> {
-    crate::track_list::artist_initial_for_sort(name, ignore_articles)
-}
-
-fn artist_group_initial(artist: &ArtistGroup, ignore_articles: bool) -> Option<String> {
-    if artist.filter_value.trim().is_empty() {
+fn initial_for_value(tag: AudioTag, value: &str, ignore_articles: bool) -> Option<String> {
+    if value.trim().is_empty() {
         Some("!".to_owned())
     } else {
-        artist_initial(&artist.display_name, ignore_articles)
+        crate::track_list::artist_initial_for_sort(value, ignore_articles && tag.is_artist_name())
     }
 }
 
-fn available_artist_initials(
-    artists: &BTreeMap<String, ArtistGroup>,
-    ignore_articles: bool,
-) -> Vec<String> {
-    let has_unknown_artist = artists
-        .values()
-        .any(|artist| artist.filter_value.trim().is_empty());
+fn available_initials(roots: &[SidebarNode], tag: AudioTag, ignore_articles: bool) -> Vec<String> {
     let mut initials = vec!["*".to_owned()];
-    if has_unknown_artist {
+    let mut regular = BTreeSet::new();
+    let mut has_unknown = false;
+    for node in roots {
+        if let Some(initial) = initial_for_value(
+            tag,
+            &node.filter.value,
+            ignore_articles && tag.is_artist_name(),
+        ) {
+            if initial == "!" {
+                has_unknown = true;
+            } else {
+                regular.insert(initial);
+            }
+        }
+    }
+    if has_unknown {
         initials.push("!".to_owned());
     }
-
-    let regular_initials = artists
-        .values()
-        .filter(|artist| !artist.filter_value.trim().is_empty())
-        .filter_map(|artist| artist_initial(&artist.display_name, ignore_articles))
-        .collect::<BTreeSet<_>>();
-    initials.extend(regular_initials);
+    initials.extend(regular);
     initials
 }
 
@@ -597,7 +776,8 @@ fn rebuild_alphabet_search(
     alphabet_search: &gtk::FlowBox,
     content: &gtk::Box,
     state: &Rc<RefCell<SidebarState>>,
-    on_filter_changed: &Rc<dyn Fn(Option<String>, Option<String>)>,
+    on_filter_changed: &Rc<dyn Fn(Vec<TagFilter>)>,
+    template: &SidebarTemplate,
     ignore_articles_in_artist_sorting: bool,
     enabled: bool,
 ) {
@@ -605,24 +785,29 @@ fn rebuild_alphabet_search(
         alphabet_search.remove(&child);
     }
 
-    let (artists, selected_initial, selected_artist, selected_album) = {
-        let state = state.borrow();
-        (
-            state.artists.clone(),
-            state.selected_initial.clone(),
-            state.selected_artist.clone(),
-            state.selected_album.clone(),
-        )
+    let Some(first_level) = template.levels.first() else {
+        alphabet_search.set_visible(false);
+        return;
     };
-    let initials = available_artist_initials(&artists, ignore_articles_in_artist_sorting);
-    alphabet_search.set_visible(enabled && !initials.is_empty());
-    if !enabled {
+    let tag = first_level.tag;
+    if !enabled || !tag.supports_alphabet_search() {
+        alphabet_search.set_visible(false);
         return;
     }
 
+    let (roots, selected_initial, selected_path) = {
+        let state = state.borrow();
+        (
+            state.roots.clone(),
+            state.selected_initial.clone(),
+            state.selected_path.clone(),
+        )
+    };
+    let ignore = ignore_articles_in_artist_sorting && tag.is_artist_name();
+    let initials = available_initials(&roots, tag, ignore);
+    alphabet_search.set_visible(true);
+
     for initial in initials {
-        // Use a plain Label instead of GtkButton so GTK cannot draw its
-        // theme-provided square hover/pressed background.
         let letter = gtk::Label::new(Some(&initial));
         letter.set_halign(gtk::Align::Center);
         letter.set_valign(gtk::Align::Center);
@@ -632,9 +817,7 @@ fn rebuild_alphabet_search(
         letter.add_css_class("quiet-player-alphabet-search-letter");
         let is_selected = if initial == "*" {
             selected_initial.as_deref() == Some("*")
-                || (selected_initial.is_none()
-                    && selected_artist.is_none()
-                    && selected_album.is_none())
+                || (selected_initial.is_none() && selected_path.is_empty())
         } else {
             selected_initial.as_deref() == Some(initial.as_str())
         };
@@ -661,43 +844,36 @@ fn rebuild_alphabet_search(
         click.set_button(gtk::gdk::BUTTON_PRIMARY);
         let state_for_letter = Rc::clone(state);
         let content_for_letter = content.downgrade();
-        let alphabet_search_for_letter = alphabet_search.downgrade();
+        let alphabet_for_letter = alphabet_search.downgrade();
         let callback_for_letter = Rc::clone(on_filter_changed);
+        let template_for_letter = template.clone();
         let initial_for_letter = initial.clone();
         click.connect_released(move |_, _, _, _| {
-            let selecting_all_tracks = initial_for_letter == "*";
-            {
-                let mut state = state_for_letter.borrow_mut();
-                if selecting_all_tracks {
-                    state.selected_artist = None;
-                    state.selected_album = None;
+            if initial_for_letter == "*" {
+                {
+                    let mut state = state_for_letter.borrow_mut();
+                    state.selected_path.clear();
                     state.selected_initial = Some("*".to_owned());
-                } else if state.selected_initial.as_deref() == Some(initial_for_letter.as_str()) {
+                }
+                callback_for_letter(Vec::new());
+            } else {
+                let mut state = state_for_letter.borrow_mut();
+                if state.selected_initial.as_deref() == Some(initial_for_letter.as_str()) {
                     state.selected_initial = None;
                 } else {
                     state.selected_initial = Some(initial_for_letter.clone());
                 }
             }
-            if selecting_all_tracks {
-                callback_for_letter(None, None);
-            }
 
-            if let (Some(content), Some(alphabet_search)) = (
-                content_for_letter.upgrade(),
-                alphabet_search_for_letter.upgrade(),
-            ) {
-                rebuild_content(
+            if let (Some(content), Some(alphabet)) =
+                (content_for_letter.upgrade(), alphabet_for_letter.upgrade())
+            {
+                rebuild_views(
                     &content,
+                    &alphabet,
                     &state_for_letter,
                     &callback_for_letter,
-                    ignore_articles_in_artist_sorting,
-                    enabled,
-                );
-                rebuild_alphabet_search(
-                    &alphabet_search,
-                    &content,
-                    &state_for_letter,
-                    &callback_for_letter,
+                    &template_for_letter,
                     ignore_articles_in_artist_sorting,
                     enabled,
                 );
@@ -708,114 +884,72 @@ fn rebuild_alphabet_search(
     }
 }
 
-fn track_artist(track: &TrackInfo) -> &str {
-    track
-        .metadata
-        .get("album_artist")
-        .map(String::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or(track.artist.as_str())
-}
-
 #[cfg(test)]
-mod alphabet_search_tests {
-    use super::{artist_group_initial, artist_initial, available_artist_initials, ArtistGroup};
-    use std::collections::BTreeMap;
+mod tree_tests {
+    use super::{build_tree, find_node};
+    use crate::media::library::TrackInfo;
+    use crate::sidebar_template::{AudioTag, SidebarTemplate, TagFilter};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
 
-    #[test]
-    fn initials_are_case_insensitive_and_trimmed() {
-        assert_eq!(artist_initial("  justice", false), Some("J".to_owned()));
-        assert_eq!(artist_initial("Metallica", false), Some("M".to_owned()));
+    fn track(genre: &str, artist: &str, album: &str) -> TrackInfo {
+        let mut metadata = HashMap::new();
+        metadata.insert("genre".to_owned(), genre.to_owned());
+        metadata.insert("album_artist".to_owned(), artist.to_owned());
+        TrackInfo {
+            path: PathBuf::from(format!("/music/{artist}/{album}.flac")),
+            title: album.to_owned(),
+            artist: artist.to_owned(),
+            album: album.to_owned(),
+            track_number: Some(1),
+            disc_number: Some(1),
+            metadata,
+            duration: "3:00".to_owned(),
+        }
     }
 
     #[test]
-    fn initials_support_cyrillic_and_digits() {
-        assert_eq!(artist_initial("їжак", false), Some("Ї".to_owned()));
-        assert_eq!(artist_initial("  42nd Street", false), Some("4".to_owned()));
-    }
-
-    #[test]
-    fn punctuation_before_a_name_is_skipped() {
-        assert_eq!(artist_initial("...Jewel", false), Some("J".to_owned()));
-        assert_eq!(artist_initial("---", false), None);
-    }
-
-    #[test]
-    fn enabled_article_ignoring_uses_the_same_initial_as_sorting() {
-        assert_eq!(artist_initial("The Beatles", true), Some("B".to_owned()));
-        assert_eq!(
-            artist_initial("A Tribe Called Quest", true),
-            Some("T".to_owned())
-        );
-        assert_eq!(
-            artist_initial("  the Rolling Stones", true),
-            Some("R".to_owned())
-        );
-    }
-
-    #[test]
-    fn disabled_article_ignoring_keeps_the_original_initial() {
-        assert_eq!(artist_initial("The Beatles", false), Some("T".to_owned()));
-        assert_eq!(
-            artist_initial("A Tribe Called Quest", false),
-            Some("A".to_owned())
-        );
-    }
-
-    #[test]
-    fn empty_artist_group_uses_exclamation_mark() {
-        let unknown = ArtistGroup {
-            filter_value: String::new(),
-            display_name: "Невідомий виконавець".to_owned(),
-            ..ArtistGroup::default()
-        };
-        assert_eq!(artist_group_initial(&unknown, false), Some("!".to_owned()));
-    }
-
-    #[test]
-    fn alphabet_cells_start_with_all_tracks_then_unknown_artist() {
-        let artists = BTreeMap::from([
-            (
-                String::new(),
-                ArtistGroup {
-                    filter_value: String::new(),
-                    display_name: "Невідомий виконавець".to_owned(),
-                    ..ArtistGroup::default()
-                },
-            ),
-            (
-                "the beatles".to_owned(),
-                ArtistGroup {
-                    filter_value: "The Beatles".to_owned(),
-                    display_name: "The Beatles".to_owned(),
-                    ..ArtistGroup::default()
-                },
-            ),
-            (
-                "justice".to_owned(),
-                ArtistGroup {
-                    filter_value: "Justice".to_owned(),
-                    display_name: "Justice".to_owned(),
-                    ..ArtistGroup::default()
-                },
-            ),
-        ]);
-        assert_eq!(
-            available_artist_initials(&artists, true),
-            vec![
-                "*".to_owned(),
-                "!".to_owned(),
-                "B".to_owned(),
-                "J".to_owned(),
+    fn recursive_tree_supports_three_or_more_arbitrary_tag_levels() {
+        let tracks = vec![
+            track("Rock", "Coldplay", "Parachutes"),
+            track("Rock", "Coldplay", "Viva la Vida"),
+            track("Jazz", "Miles Davis", "Kind of Blue"),
+        ];
+        let refs = tracks.iter().collect::<Vec<_>>();
+        let mut template = SidebarTemplate::default();
+        template.levels = vec![
+            super::SidebarLevel::new(AudioTag::Genre, super::SortDirection::Ascending),
+            super::SidebarLevel::new(AudioTag::AlbumArtist, super::SortDirection::Ascending),
+            super::SidebarLevel::new(AudioTag::Album, super::SortDirection::Ascending),
+        ];
+        let nodes = build_tree(&refs, &template.levels, 0, false);
+        assert_eq!(nodes.len(), 2);
+        let rock = nodes
+            .iter()
+            .find(|node| node.filter.value == "Rock")
+            .expect("Rock root node must exist");
+        assert_eq!(rock.filter.tag, AudioTag::Genre);
+        assert_eq!(rock.children[0].filter.tag, AudioTag::AlbumArtist);
+        assert_eq!(rock.children[0].children.len(), 2);
+        assert!(find_node(
+            &nodes,
+            &[
+                TagFilter::new(AudioTag::Genre, "Rock"),
+                TagFilter::new(AudioTag::AlbumArtist, "Coldplay"),
+                TagFilter::new(AudioTag::Album, "Parachutes"),
             ]
-        );
+        ));
     }
 
     #[test]
-    fn all_tracks_cell_is_available_even_without_artist_groups() {
-        assert_eq!(
-            available_artist_initials(&BTreeMap::new(), false),
-            vec!["*".to_owned()]
-        );
+    fn descending_sort_is_applied_independently_at_each_level() {
+        let tracks = vec![track("Alternative", "A", "One"), track("Rock", "B", "Two")];
+        let refs = tracks.iter().collect::<Vec<_>>();
+        let levels = [super::SidebarLevel::new(
+            AudioTag::Genre,
+            super::SortDirection::Descending,
+        )];
+        let nodes = build_tree(&refs, &levels, 0, false);
+        assert_eq!(nodes[0].filter.value, "Rock");
     }
 }

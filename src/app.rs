@@ -22,6 +22,7 @@ use crate::mpris::MprisServer;
 use crate::playback::{PlaybackController, PlaybackQueue};
 use crate::settings::SettingsWindow;
 use crate::side_bar::{NavigationState as SideBarNavigationState, SideBar};
+use crate::sidebar_template::{AudioTag, SidebarTemplateCollection, TagFilter};
 use crate::tool_bar::ToolBar;
 use crate::track_list::{TrackList, ViewState as TrackListViewState};
 
@@ -199,8 +200,16 @@ fn persist_app_state(
         state.sidebar_expanded_artists = navigation.expanded_artists;
         state.sidebar_scroll_value = navigation.scroll_value;
         state.track_search_query = view.search_query;
-        state.track_filter_artist = view.library_filter.0;
-        state.track_filter_album = view.library_filter.1;
+        state.track_filter_artist = view
+            .library_filter
+            .iter()
+            .find(|filter| filter.tag == AudioTag::AlbumArtist || filter.tag == AudioTag::Artist)
+            .map(|filter| filter.value.clone());
+        state.track_filter_album = view
+            .library_filter
+            .iter()
+            .find(|filter| filter.tag == AudioTag::Album)
+            .map(|filter| filter.value.clone());
         state.track_vertical_scroll = view.vertical_scroll;
         state.track_horizontal_scroll = view.horizontal_scroll;
         state.library_view_saved = true;
@@ -210,6 +219,17 @@ fn persist_app_state(
     if let Err(error) = app_state.borrow().save() {
         eprintln!("Quiet Player: не вдалося зберегти стан програми: {error}");
     }
+}
+
+fn legacy_track_filters(artist: Option<String>, album: Option<String>) -> Vec<TagFilter> {
+    let mut filters = Vec::new();
+    if let Some(artist) = artist {
+        filters.push(TagFilter::new(AudioTag::AlbumArtist, artist));
+    }
+    if let Some(album) = album {
+        filters.push(TagFilter::new(AudioTag::Album, album));
+    }
+    filters
 }
 
 fn start_library_scan(
@@ -466,16 +486,25 @@ fn show_window(
         track_list_for_search.set_search_query(&query);
     });
 
+    let sidebar_template_collection = Rc::new(RefCell::new(SidebarTemplateCollection::load()));
+    let initial_sidebar_template = sidebar_template_collection
+        .borrow()
+        .active_template()
+        .clone();
+
     let side_bar = SideBar::new(
         {
             let track_list = track_list.clone();
-            move |artist, album| {
-                track_list.set_library_filter(artist, album);
+            move |filters| {
+                track_list.set_library_filter(filters);
             }
         },
         initial_ignore_articles_in_artist_sorting,
         initial_alphabet_search_enabled,
     );
+    if !side_bar.set_template(initial_sidebar_template) {
+        eprintln!("Quiet Player: не вдалося застосувати збережений шаблон SideBar.");
+    }
 
     // quiet-player-alphabet-search-initial-title-visibility
     side_bar.set_alphabet_search_enabled(initial_alphabet_search_enabled);
@@ -533,16 +562,16 @@ fn show_window(
     let pending_library_view_restore = Rc::new(RefCell::new({
         let state = app_state.borrow();
         state.library_view_saved.then(|| PlaybackLibraryContext {
-            side_bar: SideBarNavigationState {
-                selected_artist: state.sidebar_selected_artist.clone(),
-                selected_album: state.sidebar_selected_album.clone(),
-                selected_initial: state.sidebar_selected_initial.clone(),
-                expanded_artists: state.sidebar_expanded_artists.clone(),
-                scroll_value: state.sidebar_scroll_value,
-            },
+            side_bar: SideBarNavigationState::from_legacy(
+                state.sidebar_selected_artist.clone(),
+                state.sidebar_selected_album.clone(),
+                state.sidebar_selected_initial.clone(),
+                state.sidebar_expanded_artists.clone(),
+                state.sidebar_scroll_value,
+            ),
             track_list: TrackListViewState {
                 search_query: state.track_search_query.clone(),
-                library_filter: (
+                library_filter: legacy_track_filters(
                     state.track_filter_artist.clone(),
                     state.track_filter_album.clone(),
                 ),
@@ -566,6 +595,17 @@ fn show_window(
     let app_state_for_alphabet_search = Rc::clone(&app_state);
     let initial_launch_fullscreen = app_state.borrow().launch_fullscreen;
     let app_state_for_launch_setting = Rc::clone(&app_state);
+    let side_bar_for_template_changes = side_bar.clone();
+    let collection_for_template_changes = Rc::clone(&sidebar_template_collection);
+    let on_sidebar_templates_changed: Rc<dyn Fn()> = Rc::new(move || {
+        let active_template = collection_for_template_changes
+            .borrow()
+            .active_template()
+            .clone();
+        if !side_bar_for_template_changes.set_template(active_template) {
+            eprintln!("Quiet Player: не вдалося застосувати активний шаблон SideBar.");
+        }
+    });
     let settings_window = SettingsWindow::new(
         app,
         &window,
@@ -607,6 +647,8 @@ fn show_window(
                 );
             }
         }),
+        Rc::clone(&sidebar_template_collection),
+        Rc::clone(&on_sidebar_templates_changed),
     );
 
     let initial_equalizer_enabled = app_state.borrow().equalizer_enabled;
@@ -713,6 +755,94 @@ fn show_window(
         }
     });
     tool_bar.panel().append(&sidebar_toggle_button);
+
+    let sidebar_template_icon_file = gio::File::for_path(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("data/icons/hicolor/scalable/actions/sidebar-tree-symbolic.svg"),
+    );
+    let sidebar_template_icon = gtk::IconPaintable::for_file(&sidebar_template_icon_file, 16, 1);
+    let sidebar_template_image = gtk::Image::from_paintable(Some(&sidebar_template_icon));
+    sidebar_template_image.set_pixel_size(16);
+    sidebar_template_image.add_css_class("quiet-player-settings-icon");
+
+    let sidebar_template_menu_button = gtk::MenuButton::new();
+    sidebar_template_menu_button.set_child(Some(&sidebar_template_image));
+    sidebar_template_menu_button.set_has_frame(false);
+    sidebar_template_menu_button.set_focusable(false);
+    sidebar_template_menu_button.add_css_class("flat");
+    sidebar_template_menu_button.add_css_class("quiet-player-settings-button");
+    sidebar_template_menu_button.set_valign(gtk::Align::Center);
+    sidebar_template_menu_button.set_margin_end(4);
+    crate::tooltips::set_tooltip_text(
+        &sidebar_template_menu_button,
+        Some("Вибрати шаблон дерева SideBar"),
+    );
+
+    let template_popover = gtk::Popover::new();
+    template_popover.set_has_arrow(true);
+    template_popover.set_autohide(true);
+    let template_menu_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    template_menu_box.set_margin_top(8);
+    template_menu_box.set_margin_bottom(8);
+    template_menu_box.set_margin_start(8);
+    template_menu_box.set_margin_end(8);
+    template_popover.set_child(Some(&template_menu_box));
+    sidebar_template_menu_button.set_popover(Some(&template_popover));
+
+    let collection_for_menu = Rc::clone(&sidebar_template_collection);
+    let changed_for_menu = Rc::clone(&on_sidebar_templates_changed);
+    let template_menu_box_for_show = template_menu_box.clone();
+    let template_popover_for_show = template_popover.downgrade();
+    template_popover.connect_show(move |_| {
+        while let Some(child) = template_menu_box_for_show.first_child() {
+            template_menu_box_for_show.remove(&child);
+        }
+
+        let (templates, active_id) = {
+            let collection = collection_for_menu.borrow();
+            (
+                collection.templates().to_vec(),
+                collection.active_template_id().to_owned(),
+            )
+        };
+        let mut first_radio: Option<gtk::CheckButton> = None;
+        for template in templates {
+            let radio = gtk::CheckButton::with_label(&template.name);
+            if let Some(first) = first_radio.as_ref() {
+                radio.set_group(Some(first));
+            } else {
+                first_radio = Some(radio.clone());
+            }
+            radio.set_active(template.id == active_id);
+            let template_id = template.id.clone();
+            let collection_for_select = Rc::clone(&collection_for_menu);
+            let changed_for_select = Rc::clone(&changed_for_menu);
+            let popover_for_select = template_popover_for_show.clone();
+            radio.connect_toggled(move |button| {
+                if !button.is_active() {
+                    return;
+                }
+                let save_result = {
+                    let mut collection = collection_for_select.borrow_mut();
+                    if !collection.set_active_template(&template_id) {
+                        return;
+                    }
+                    collection.save()
+                };
+                if let Err(error) = save_result {
+                    eprintln!("Quiet Player: не вдалося зберегти активний шаблон: {error}");
+                    return;
+                }
+                changed_for_select();
+                if let Some(popover) = popover_for_select.upgrade() {
+                    popover.popdown();
+                }
+            });
+            template_menu_box_for_show.append(&radio);
+        }
+    });
+
+    tool_bar.panel().append(&sidebar_template_menu_button);
 
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);

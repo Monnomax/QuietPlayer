@@ -12,6 +12,7 @@ use adw::prelude::*;
 
 use crate::app_state::SortState;
 use crate::media::library::TrackInfo;
+use crate::sidebar_template::TagFilter;
 use column_header::ColumnHeader;
 pub(crate) use columns::{artist_initial_for_sort, compare_artist_names_for_sort};
 use columns::{column_value, load_visible_columns, visible_specs};
@@ -22,7 +23,7 @@ const ROW_FILLER_CAPACITY: usize = 128;
 #[derive(Clone, Debug)]
 pub struct ViewState {
     pub search_query: String,
-    pub library_filter: (Option<String>, Option<String>),
+    pub library_filter: Vec<TagFilter>,
     pub vertical_scroll: f64,
     pub horizontal_scroll: f64,
 }
@@ -42,7 +43,7 @@ pub struct TrackList {
     empty_hint: gtk::Label,
     tracks: Rc<RefCell<Vec<TrackInfo>>>,
     search_query: Rc<RefCell<String>>,
-    library_filter: Rc<RefCell<(Option<String>, Option<String>)>>,
+    library_filter: Rc<RefCell<Vec<TagFilter>>>,
     scanning: Rc<Cell<bool>>,
     current_track_path: Rc<RefCell<Option<PathBuf>>>,
     visible_columns: Rc<RefCell<Vec<String>>>,
@@ -76,7 +77,7 @@ impl TrackList {
         let on_track_activated: Rc<dyn Fn(PathBuf, ViewState)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
         let search_query = Rc::new(RefCell::new(String::new()));
-        let library_filter = Rc::new(RefCell::new((None, None)));
+        let library_filter = Rc::new(RefCell::new(Vec::<TagFilter>::new()));
         let scanning = Rc::new(Cell::new(false));
         let current_track_path = Rc::new(RefCell::new(None::<PathBuf>));
         let pending_reveal_path = Rc::new(RefCell::new(None::<PathBuf>));
@@ -620,11 +621,14 @@ impl TrackList {
         self.update_empty_hint(tracks.len(), visible_count);
     }
 
-    pub fn set_library_filter(&self, artist: Option<String>, album: Option<String>) {
-        let filter = (
-            artist.map(|value| value.trim().to_owned()),
-            album.map(|value| value.trim().to_owned()),
-        );
+    pub fn set_library_filter(&self, filters: Vec<TagFilter>) {
+        let filter = filters
+            .into_iter()
+            .map(|mut filter| {
+                filter.value = filter.value.trim().to_owned();
+                filter
+            })
+            .collect::<Vec<_>>();
         if *self.library_filter.borrow() == filter {
             return;
         }
@@ -651,7 +655,7 @@ impl TrackList {
     /// If the library scan is still running, the target is applied when it completes.
     pub fn reveal_track(&self, path: &Path) {
         *self.search_query.borrow_mut() = String::new();
-        *self.library_filter.borrow_mut() = (None, None);
+        self.library_filter.borrow_mut().clear();
 
         if self.scanning.get() {
             *self.pending_reveal_path.borrow_mut() = Some(path.to_path_buf());
@@ -664,7 +668,7 @@ impl TrackList {
             &self.visible_track_indices,
             tracks.as_slice(),
             "",
-            &(None, None),
+            &[],
         );
         update_row_filler(&self.row_filler, visible_count);
         self.update_empty_hint(tracks.len(), visible_count);
@@ -771,7 +775,7 @@ impl TrackList {
                 .set_text("У доданих теках не знайдено аудіофайлів");
             self.empty_hint.set_visible(true);
         } else if visible_count == 0 {
-            if self.library_filter.borrow().0.is_some() {
+            if !self.library_filter.borrow().is_empty() {
                 self.empty_hint
                     .set_text("У вибраному розділі нічого не знайдено");
             } else {
@@ -1096,25 +1100,8 @@ fn track_matches_search(track: &TrackInfo, query: &str) -> bool {
     track_matches_terms(track, &search_terms(query))
 }
 
-fn track_matches_library_filter(
-    track: &TrackInfo,
-    filter: &(Option<String>, Option<String>),
-) -> bool {
-    let track_artist = track
-        .metadata
-        .get("album_artist")
-        .map(String::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or(track.artist.as_str());
-    let artist_matches = match filter.0.as_deref() {
-        Some(artist) => track_artist.trim().eq_ignore_ascii_case(artist.trim()),
-        None => true,
-    };
-    let album_matches = match filter.1.as_deref() {
-        Some(album) => track.album.trim().eq_ignore_ascii_case(album.trim()),
-        None => true,
-    };
-    artist_matches && album_matches
+fn track_matches_library_filter(track: &TrackInfo, filters: &[TagFilter]) -> bool {
+    filters.iter().all(|filter| filter.matches(track))
 }
 
 fn track_matches_terms(track: &TrackInfo, terms: &[String]) -> bool {
@@ -1157,7 +1144,7 @@ fn render_track_rows(
     visible_track_indices: &Rc<RefCell<Vec<usize>>>,
     tracks: &[TrackInfo],
     search_query: &str,
-    library_filter: &(Option<String>, Option<String>),
+    library_filter: &[TagFilter],
 ) -> usize {
     let terms = search_terms(search_query);
     let indices: Vec<usize> = tracks
@@ -1185,6 +1172,7 @@ fn render_track_rows(
 mod search_tests {
     use super::{track_matches_library_filter, track_matches_search};
     use crate::media::library::TrackInfo;
+    use crate::sidebar_template::{AudioTag, TagFilter};
     use std::collections::HashMap;
     use std::path::PathBuf;
 
@@ -1206,42 +1194,51 @@ mod search_tests {
     }
 
     #[test]
-    fn sidebar_artist_and_album_filters_match_independently() {
+    fn arbitrary_sidebar_tag_filters_are_combined_with_and_semantics() {
         let track = sample_track();
         assert!(track_matches_library_filter(
             &track,
-            &(Some("Coldplay".to_owned()), None),
-        ));
-        assert!(track_matches_library_filter(
-            &track,
-            &(Some("coldplay".to_owned()), Some("Parachutes".to_owned())),
-        ));
-        assert!(!track_matches_library_filter(
-            &track,
-            &(
-                Some("Coldplay".to_owned()),
-                Some("A Rush of Blood".to_owned())
-            ),
+            &[
+                TagFilter::new(AudioTag::AlbumArtist, "Coldplay"),
+                TagFilter::new(AudioTag::Album, "Parachutes"),
+                TagFilter::new(AudioTag::Genre, "Alternative Rock"),
+            ],
         ));
         assert!(!track_matches_library_filter(
             &track,
-            &(Some("Radiohead".to_owned()), None),
+            &[
+                TagFilter::new(AudioTag::AlbumArtist, "Coldplay"),
+                TagFilter::new(AudioTag::Album, "A Rush of Blood"),
+            ],
+        ));
+        assert!(!track_matches_library_filter(
+            &track,
+            &[TagFilter::new(AudioTag::Genre, "Jazz")],
         ));
     }
 
     #[test]
-    fn sidebar_filter_prefers_album_artist_when_available() {
+    fn album_artist_filter_falls_back_to_track_artist() {
+        let track = sample_track();
+        assert!(track_matches_library_filter(
+            &track,
+            &[TagFilter::new(AudioTag::AlbumArtist, "Coldplay")],
+        ));
+    }
+
+    #[test]
+    fn album_artist_filter_prefers_album_artist_metadata_when_available() {
         let mut track = sample_track();
         track
             .metadata
             .insert("album_artist".to_owned(), "Coldplay Group".to_owned());
         assert!(track_matches_library_filter(
             &track,
-            &(Some("Coldplay Group".to_owned()), None),
+            &[TagFilter::new(AudioTag::AlbumArtist, "Coldplay Group")],
         ));
         assert!(!track_matches_library_filter(
             &track,
-            &(Some("Coldplay".to_owned()), None),
+            &[TagFilter::new(AudioTag::AlbumArtist, "Coldplay")],
         ));
     }
 

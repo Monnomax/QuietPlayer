@@ -1,5 +1,7 @@
 mod library;
+mod templates;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::glib;
@@ -8,6 +10,7 @@ use adw::prelude::*;
 use adw::{Application, PreferencesPage, PreferencesWindow};
 
 use crate::settings::library::build_library_page;
+use crate::sidebar_template::SidebarTemplateCollection;
 
 #[derive(Clone)]
 pub struct SettingsWindow {
@@ -26,6 +29,8 @@ impl SettingsWindow {
         on_alphabet_search_changed: Rc<dyn Fn(bool)>,
         launch_fullscreen: bool,
         on_launch_fullscreen_changed: Rc<dyn Fn(bool)>,
+        sidebar_templates: Rc<RefCell<SidebarTemplateCollection>>,
+        on_sidebar_templates_changed: Rc<dyn Fn()>,
     ) -> Self {
         let window = PreferencesWindow::new();
         window.set_title(Some("Налаштування"));
@@ -123,6 +128,10 @@ impl SettingsWindow {
 
         let library_page = build_library_page(&window);
         window.add(&library_page);
+
+        let templates_page =
+            templates::build_templates_page(sidebar_templates, on_sidebar_templates_changed);
+        window.add(&templates_page);
 
         // Keep the same window instance so the toolbar button can reopen it.
         window.connect_close_request(|window| {

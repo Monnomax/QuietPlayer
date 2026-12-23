@@ -7,6 +7,7 @@ mod mpris;
 mod playback;
 mod settings;
 mod side_bar;
+mod sidebar_template;
 mod style;
 mod tool_bar;
 mod tooltips;
