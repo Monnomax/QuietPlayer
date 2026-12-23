@@ -23,19 +23,20 @@ pub(super) fn build_templates_page(
 
     let create_group = PreferencesGroup::new();
     create_group.set_title("Створити шаблон");
-    create_group.set_description(Some(
-        "Додавай рівні дерева з аудіотегів. Один тег можна використати лише один раз.",
-    ));
 
-    let create_rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    // quiet-player-templates-libadwaita-boxed-lists-v1
+    // Use a real boxed list so preference rows receive standard libadwaita styling.
+    let create_rows = gtk::ListBox::new();
+    create_rows.set_selection_mode(gtk::SelectionMode::None);
+    create_rows.add_css_class("boxed-list");
     create_group.add(&create_rows);
 
     let saved_group = PreferencesGroup::new();
     saved_group.set_title("Шаблони");
-    saved_group.set_description(Some(
-        "Напрямок сортування налаштовується окремо для кожного рівня.",
-    ));
-    let saved_rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    let saved_rows = gtk::ListBox::new();
+    saved_rows.set_selection_mode(gtk::SelectionMode::None);
+    saved_rows.add_css_class("boxed-list");
     saved_group.add(&saved_rows);
 
     let draft = Rc::new(RefCell::new(Vec::<SidebarLevel>::new()));
@@ -57,7 +58,7 @@ pub(super) fn build_templates_page(
     page
 }
 
-fn clear_box(container: &gtk::Box) {
+fn clear_list(container: &gtk::ListBox) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
@@ -102,13 +103,13 @@ fn make_template_name(levels: &[SidebarLevel]) -> String {
 }
 
 fn rebuild_creation_group(
-    group: &gtk::Box,
-    saved_group: &gtk::Box,
+    group: &gtk::ListBox,
+    saved_group: &gtk::ListBox,
     collection: Rc<RefCell<SidebarTemplateCollection>>,
     draft: Rc<RefCell<Vec<SidebarLevel>>>,
     on_templates_changed: Rc<dyn Fn()>,
 ) {
-    clear_box(group);
+    clear_list(group);
 
     let available_tags: Vec<AudioTag> = AudioTag::ALL
         .iter()
@@ -118,21 +119,22 @@ fn rebuild_creation_group(
     let labels: Vec<&str> = available_tags.iter().map(|tag| tag.label()).collect();
     let dropdown = gtk::DropDown::from_strings(&labels);
     dropdown.set_hexpand(true);
+    dropdown.set_size_request(100, -1);
+    dropdown.set_valign(gtk::Align::Center);
     dropdown.set_sensitive(!available_tags.is_empty() && draft.borrow().len() < 8);
 
     let add_button = gtk::Button::builder()
         .icon_name("list-add-symbolic")
         .has_frame(false)
-        .focusable(false)
         .valign(gtk::Align::Center)
         .build();
     add_button.add_css_class("flat");
-    add_button.set_size_request(40, 40);
+    add_button.set_size_request(34, 34);
     add_button.set_sensitive(!available_tags.is_empty() && draft.borrow().len() < 8);
     crate::tooltips::set_tooltip_text(&add_button, Some("Додати рівень"));
 
     let add_row = ActionRow::new();
-    add_row.set_title("Додати змінну");
+    add_row.set_title("Додати рівень дерева");
     add_row.add_suffix(&dropdown);
     add_row.add_suffix(&add_button);
 
@@ -175,21 +177,19 @@ fn rebuild_creation_group(
         let direction_button = gtk::Button::builder()
             .icon_name(direction_icon(level.direction))
             .has_frame(false)
-            .focusable(false)
             .valign(gtk::Align::Center)
             .build();
         direction_button.add_css_class("flat");
-        direction_button.set_size_request(40, 40);
+        direction_button.set_size_request(34, 34);
         crate::tooltips::set_tooltip_text(&direction_button, Some("Змінити напрямок сортування"));
 
         let remove_button = gtk::Button::builder()
             .icon_name("list-remove-symbolic")
             .has_frame(false)
-            .focusable(false)
             .valign(gtk::Align::Center)
             .build();
         remove_button.add_css_class("flat");
-        remove_button.set_size_request(40, 40);
+        remove_button.set_size_request(34, 34);
         crate::tooltips::set_tooltip_text(&remove_button, Some("Видалити рівень"));
         row.add_suffix(&direction_button);
         row.add_suffix(&remove_button);
@@ -241,6 +241,7 @@ fn rebuild_creation_group(
     }
 
     let action_row = ActionRow::new();
+    action_row.set_title("Зберегти шаблон");
     let cancel_button = gtk::Button::with_label("Скасувати");
     cancel_button.add_css_class("flat");
     cancel_button.set_valign(gtk::Align::Center);
@@ -330,20 +331,18 @@ fn rebuild_creation_group(
 }
 
 fn rebuild_saved_templates(
-    group: &gtk::Box,
+    group: &gtk::ListBox,
     collection: Rc<RefCell<SidebarTemplateCollection>>,
     on_templates_changed: Rc<dyn Fn()>,
 ) {
-    clear_box(group);
+    clear_list(group);
     let templates = collection.borrow().templates().to_vec();
     let group_weak = group.downgrade();
 
     for template in templates {
         let expander = ExpanderRow::new();
         expander.set_title(&template.name);
-        if template.id == BUILTIN_TEMPLATE_ID {
-            expander.set_subtitle("Вбудований шаблон");
-        }
+        if template.id == BUILTIN_TEMPLATE_ID {}
         for (index, level) in template.levels.iter().copied().enumerate() {
             let row = ActionRow::new();
             row.set_title(level.tag.label());
@@ -353,11 +352,10 @@ fn rebuild_saved_templates(
                 let direction_button = gtk::Button::builder()
                     .icon_name(direction_icon(level.direction))
                     .has_frame(false)
-                    .focusable(false)
                     .valign(gtk::Align::Center)
                     .build();
                 direction_button.add_css_class("flat");
-                direction_button.set_size_request(40, 40);
+                direction_button.set_size_request(34, 34);
                 crate::tooltips::set_tooltip_text(
                     &direction_button,
                     Some("Змінити напрямок сортування"),
@@ -422,11 +420,10 @@ fn rebuild_saved_templates(
             let delete_button = gtk::Button::builder()
                 .icon_name("user-trash-symbolic")
                 .has_frame(false)
-                .focusable(false)
                 .valign(gtk::Align::Center)
                 .build();
             delete_button.add_css_class("flat");
-            delete_button.set_size_request(40, 40);
+            delete_button.set_size_request(34, 34);
             crate::tooltips::set_tooltip_text(&delete_button, Some("Видалити шаблон"));
             expander.add_action(&delete_button);
 
