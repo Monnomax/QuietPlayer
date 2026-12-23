@@ -9,7 +9,7 @@ use adw::gtk;
 use adw::prelude::*;
 use adw::{ActionRow, PreferencesGroup, PreferencesPage};
 
-pub(super) fn build_library_page(parent: &adw::PreferencesWindow) -> PreferencesPage {
+pub(super) fn build_library_page(parent: &adw::ApplicationWindow) -> PreferencesPage {
     let page = PreferencesPage::new();
     page.set_title("Фонотека");
     page.set_icon_name(Some("folder-symbolic"));

@@ -7,14 +7,14 @@ use std::rc::Rc;
 use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
-use adw::{Application, PreferencesPage, PreferencesWindow};
+use adw::{Application, ApplicationWindow, PreferencesPage};
 
 use crate::settings::library::build_library_page;
 use crate::sidebar_template::SidebarTemplateCollection;
 
 #[derive(Clone)]
 pub struct SettingsWindow {
-    window: PreferencesWindow,
+    window: ApplicationWindow,
 }
 
 impl SettingsWindow {
@@ -32,12 +32,11 @@ impl SettingsWindow {
         sidebar_templates: Rc<RefCell<SidebarTemplateCollection>>,
         on_sidebar_templates_changed: Rc<dyn Fn()>,
     ) -> Self {
-        let window = PreferencesWindow::new();
+        let window = ApplicationWindow::new(app);
         window.set_title(Some("Налаштування"));
-        window.set_application(Some(app));
         window.set_transient_for(Some(parent));
         window.set_destroy_with_parent(true);
-        window.set_default_size(680, 500);
+        window.set_default_size(1040, 720);
 
         let general_page = PreferencesPage::new();
         general_page.set_title("Загальне");
@@ -64,7 +63,6 @@ impl SettingsWindow {
 
         let auto_width_row = adw::ActionRow::new();
         auto_width_row.set_title("Автоматична ширина колонок");
-
         let auto_width_switch = gtk::Switch::new();
         auto_width_switch.set_valign(gtk::Align::Center);
         auto_width_switch.set_active(auto_column_width_enabled);
@@ -78,10 +76,8 @@ impl SettingsWindow {
 
         let sorting_group = adw::PreferencesGroup::new();
         sorting_group.set_title("Сортування виконавців");
-
         let ignore_articles_row = adw::ActionRow::new();
         ignore_articles_row.set_title("Ігнорувати артиклі \"A\" та \"The\"");
-
         let ignore_articles_switch = gtk::Switch::new();
         ignore_articles_switch.set_valign(gtk::Align::Center);
         ignore_articles_switch.set_active(ignore_articles_in_artist_sorting);
@@ -95,7 +91,6 @@ impl SettingsWindow {
 
         let sidebar_group = adw::PreferencesGroup::new();
         sidebar_group.set_title("Бічна панель");
-
         let alphabet_search_row = adw::ActionRow::new();
         alphabet_search_row.set_title("Показувати AlphabetSearch");
         let alphabet_search_switch = gtk::Switch::new();
@@ -111,7 +106,6 @@ impl SettingsWindow {
 
         let tooltips_group = adw::PreferencesGroup::new();
         tooltips_group.set_title("Підказки");
-
         let tooltips_row = adw::ActionRow::new();
         tooltips_row.set_title("Показувати підказки");
         let tooltips_switch = gtk::Switch::new();
@@ -124,16 +118,170 @@ impl SettingsWindow {
         });
         tooltips_group.add(&tooltips_row);
         general_page.add(&tooltips_group);
-        window.add(&general_page);
 
         let library_page = build_library_page(&window);
-        window.add(&library_page);
-
         let templates_page =
             templates::build_templates_page(sidebar_templates, on_sidebar_templates_changed);
-        window.add(&templates_page);
 
-        // Keep the same window instance so the toolbar button can reopen it.
+        // Keep the content pages in a stack; the split view provides GNOME-style navigation.
+        let stack = gtk::Stack::new();
+        stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        stack.set_transition_duration(160);
+        stack.set_hexpand(true);
+        stack.set_vexpand(true);
+        stack.add_named(&general_page, Some("general"));
+        stack.add_named(&library_page, Some("library"));
+        stack.add_named(&templates_page, Some("templates"));
+
+        let content_header = adw::HeaderBar::new();
+        let content_toolbar = adw::ToolbarView::new();
+        content_toolbar.set_top_bar_style(adw::ToolbarStyle::Flat);
+        content_toolbar.add_top_bar(&content_header);
+        content_toolbar.set_content(Some(&stack));
+        let content_page = adw::NavigationPage::new(&content_toolbar, "Загальне");
+
+        // Build the standard navigation sidebar used by GNOME Settings.
+        let search_button = gtk::ToggleButton::new();
+        let search_icon = gtk::Image::from_icon_name("edit-find-symbolic");
+        search_icon.set_pixel_size(16);
+        search_button.set_child(Some(&search_icon));
+        search_button.set_tooltip_text(Some("Пошук розділів налаштувань"));
+        search_button.add_css_class("flat");
+
+        let sidebar_header = adw::HeaderBar::new();
+        sidebar_header.pack_start(&search_button);
+
+        let search_entry = gtk::SearchEntry::new();
+        search_entry.set_hexpand(true);
+        search_entry.set_placeholder_text(Some("Знайти розділ"));
+        let search_revealer = gtk::Revealer::new();
+        search_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+        search_revealer.set_transition_duration(150);
+        search_revealer.set_reveal_child(false);
+        let search_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        search_box.set_margin_start(12);
+        search_box.set_margin_end(12);
+        search_box.set_margin_top(10);
+        search_box.set_margin_bottom(8);
+        search_box.append(&search_entry);
+        search_revealer.set_child(Some(&search_box));
+
+        let navigation_list = gtk::ListBox::new();
+        navigation_list.set_selection_mode(gtk::SelectionMode::Single);
+        navigation_list.add_css_class("navigation-sidebar");
+        navigation_list.set_margin_start(8);
+        navigation_list.set_margin_end(8);
+        navigation_list.set_margin_top(8);
+        navigation_list.set_margin_bottom(8);
+
+        let sections = [
+            ("general", "Загальне", "preferences-system-symbolic"),
+            ("library", "Фонотека", "folder-symbolic"),
+            ("templates", "Шаблони", "view-list-symbolic"),
+        ];
+        let mut navigation_rows = Vec::with_capacity(sections.len());
+        for (page_name, title, icon_name) in sections {
+            let row = gtk::ListBoxRow::new();
+            let row_content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row_content.set_margin_start(10);
+            row_content.set_margin_end(10);
+            row_content.set_margin_top(7);
+            row_content.set_margin_bottom(7);
+
+            let icon = gtk::Image::from_icon_name(icon_name);
+            icon.set_pixel_size(20);
+            icon.set_valign(gtk::Align::Center);
+            let label = gtk::Label::new(Some(title));
+            label.set_xalign(0.0);
+            label.set_hexpand(true);
+            row_content.append(&icon);
+            row_content.append(&label);
+            row.set_child(Some(&row_content));
+            row.set_selectable(true);
+            row.set_activatable(true);
+            navigation_list.append(&row);
+            navigation_rows.push((row, title.to_owned(), page_name.to_owned()));
+        }
+
+        let search_rows: Vec<_> = navigation_rows
+            .iter()
+            .map(|(row, title, _)| (row.clone(), title.clone()))
+            .collect();
+        search_entry.connect_search_changed(move |entry| {
+            let query = entry.text().trim().to_lowercase();
+            for (row, title) in &search_rows {
+                row.set_visible(query.is_empty() || title.to_lowercase().contains(&query));
+            }
+        });
+
+        let search_entry_for_toggle = search_entry.clone();
+        let search_revealer_for_toggle = search_revealer.clone();
+        search_button.connect_toggled(move |button| {
+            let reveal = button.is_active();
+            search_revealer_for_toggle.set_reveal_child(reveal);
+            if reveal {
+                search_entry_for_toggle.grab_focus();
+            } else {
+                search_entry_for_toggle.set_text("");
+            }
+        });
+
+        let sidebar_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        sidebar_content.append(&search_revealer);
+        let sidebar_scrolled = gtk::ScrolledWindow::new();
+        sidebar_scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        sidebar_scrolled.set_child(Some(&navigation_list));
+        sidebar_scrolled.set_vexpand(true);
+        sidebar_content.append(&sidebar_scrolled);
+
+        let sidebar_toolbar = adw::ToolbarView::new();
+        sidebar_toolbar.set_top_bar_style(adw::ToolbarStyle::Flat);
+        sidebar_toolbar.add_top_bar(&sidebar_header);
+        sidebar_toolbar.set_content(Some(&sidebar_content));
+        let sidebar_page = adw::NavigationPage::new(&sidebar_toolbar, "Налаштування");
+
+        let split_view = adw::NavigationSplitView::new();
+        split_view.set_sidebar(Some(&sidebar_page));
+        split_view.set_content(Some(&content_page));
+        split_view.set_sidebar_width_fraction(0.25);
+        split_view.set_min_sidebar_width(220.0);
+        split_view.set_max_sidebar_width(280.0);
+        split_view.set_hexpand(true);
+        split_view.set_vexpand(true);
+
+        let split_for_selection = split_view.clone();
+        let stack_for_selection = stack.clone();
+        let content_page_for_selection = content_page.clone();
+        navigation_list.connect_row_selected(move |_, row| {
+            let Some(row) = row else {
+                return;
+            };
+            let (page_name, title) = match row.index() {
+                0 => ("general", "Загальне"),
+                1 => ("library", "Фонотека"),
+                2 => ("templates", "Шаблони"),
+                _ => return,
+            };
+            stack_for_selection.set_visible_child_name(page_name);
+            content_page_for_selection.set_title(title);
+            split_for_selection.set_show_content(true);
+        });
+        if let Some((first_row, _, _)) = navigation_rows.first() {
+            navigation_list.select_row(Some(first_row));
+        }
+
+        // Collapse into a single-page navigation flow on narrow windows.
+        let breakpoint = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse("max-width: 760sp")
+                .expect("valid settings sidebar breakpoint"),
+        );
+        let split_for_collapse = split_view.clone();
+        breakpoint.connect_apply(move |_| split_for_collapse.set_collapsed(true));
+        let split_for_expand = split_view.clone();
+        breakpoint.connect_unapply(move |_| split_for_expand.set_collapsed(false));
+        window.add_breakpoint(breakpoint);
+
+        window.set_content(Some(&split_view));
         window.connect_close_request(|window| {
             window.set_visible(false);
             glib::Propagation::Stop
