@@ -11,6 +11,7 @@ use rodio::Source;
 use super::balance::{BalanceControl, BalanceSource};
 use super::equalizer::{EqualizerControl, EqualizerSource};
 use super::fade::{FadeControl, FadeSource};
+use super::mono::{MonoControl, MonoSource};
 use super::replaygain::{ReplayGainInfo, ReplayGainMode};
 use super::state::{
     AudioPlayback, PendingFadeAction, PlaybackController, PlaybackSnapshot, PlaybackState,
@@ -27,6 +28,7 @@ fn create_player(
     rate: f32,
     equalizer: EqualizerControl,
     balance_control: BalanceControl,
+    mono_control: MonoControl,
     fade_control: FadeControl,
     replay_gain_gain: f32,
 ) -> Result<(rodio::Player, Option<Duration>), Box<dyn Error>> {
@@ -57,7 +59,10 @@ fn create_player(
 
     let player = rodio::Player::connect_new(output.mixer());
     player.append(FadeSource::new(
-        BalanceSource::new(EqualizerSource::new(decoder, equalizer), balance_control),
+        MonoSource::new(
+            BalanceSource::new(EqualizerSource::new(decoder, equalizer), balance_control),
+            mono_control,
+        ),
         fade_control,
     ));
     player.set_volume(volume * replay_gain_gain);
@@ -76,6 +81,7 @@ fn start_playback(
     rate: f32,
     equalizer: EqualizerControl,
     balance_control: BalanceControl,
+    mono_control: MonoControl,
     fade_control: FadeControl,
     replay_gain_gain: f32,
 ) -> Result<AudioPlayback, Box<dyn Error>> {
@@ -88,6 +94,7 @@ fn start_playback(
         rate,
         equalizer,
         balance_control,
+        mono_control,
         fade_control,
         replay_gain_gain,
     )?;
@@ -106,6 +113,7 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
     let rate = state.rate;
     let equalizer = state.equalizer.clone();
     let balance_control = state.balance_control.clone();
+    let mono_control = state.mono_control.clone();
     let fade_control = state.fade_control.clone();
     let replay_gain_gain = state
         .replay_gain_info
@@ -120,6 +128,7 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
             rate,
             equalizer.clone(),
             balance_control.clone(),
+            mono_control.clone(),
             fade_control.clone(),
             replay_gain_gain,
         )?;
@@ -133,6 +142,7 @@ fn restart_current_track(state: &mut PlaybackState, paused: bool) -> Result<(), 
             rate,
             equalizer,
             balance_control,
+            mono_control,
             fade_control,
             replay_gain_gain,
         )?);
@@ -247,6 +257,10 @@ impl PlaybackController {
             .set_settings(enabled, gains_db);
     }
 
+    pub fn set_mono_enabled(&self, enabled: bool) {
+        self.state.borrow().mono_control.set_enabled(enabled);
+    }
+
     pub fn set_balance_percent(&self, percent: i32) {
         self.state.borrow().balance_control.set_percent(percent);
     }
@@ -284,7 +298,15 @@ impl PlaybackController {
         paused: bool,
         replay_gain_info: ReplayGainInfo,
     ) -> Result<(), Box<dyn Error>> {
-        let (volume, rate, equalizer, balance_control, fade_control, replay_gain_gain) = {
+        let (
+            volume,
+            rate,
+            equalizer,
+            balance_control,
+            mono_control,
+            fade_control,
+            replay_gain_gain,
+        ) = {
             let mut state = self.state.borrow_mut();
             state.pending_fade_action = None;
             state.fade_transition_id = state.fade_transition_id.wrapping_add(1);
@@ -303,6 +325,7 @@ impl PlaybackController {
                 state.rate,
                 state.equalizer.clone(),
                 state.balance_control.clone(),
+                state.mono_control.clone(),
                 state.fade_control.clone(),
                 replay_gain_gain,
             )
@@ -324,6 +347,7 @@ impl PlaybackController {
             rate,
             equalizer,
             balance_control,
+            mono_control,
             fade_control,
             replay_gain_gain,
         ) {

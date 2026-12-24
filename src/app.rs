@@ -51,6 +51,7 @@ pub fn run() -> glib::ExitCode {
         controller.restore_modes(state.shuffle_enabled, state.repeat_mode);
         controller.restore_equalizer(state.equalizer_enabled, state.equalizer_gains_db);
         controller.set_balance_percent(state.balance_percent);
+        controller.set_mono_enabled(state.mono_enabled);
         controller.restore_replay_gain(state.replay_gain_mode, state.replay_gain_prevent_clipping);
     }
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
@@ -761,6 +762,21 @@ fn show_window(
         }
     });
 
+    let initial_mono_enabled = app_state.borrow().mono_enabled;
+    let controller_for_mono = Rc::clone(&controller);
+    let app_state_for_mono = Rc::clone(&app_state);
+    let on_mono_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
+        controller_for_mono.set_mono_enabled(enabled);
+        let result = {
+            let mut state = app_state_for_mono.borrow_mut();
+            state.mono_enabled = enabled;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти режим Моно: {error}");
+        }
+    });
+
     let settings_window = SettingsWindow::new(
         app,
         track_list.auto_column_width_enabled(),
@@ -811,6 +827,8 @@ fn show_window(
         on_replay_gain_prevent_clipping_changed,
         initial_balance_percent,
         on_balance_changed,
+        initial_mono_enabled,
+        on_mono_changed,
         Rc::clone(&sidebar_template_collection),
         Rc::clone(&on_sidebar_templates_changed),
     );

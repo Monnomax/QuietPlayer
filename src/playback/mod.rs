@@ -2,6 +2,7 @@ mod balance;
 mod engine;
 pub(crate) mod equalizer;
 mod fade;
+mod mono;
 mod queue;
 pub mod replaygain;
 mod state;

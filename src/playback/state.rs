@@ -5,6 +5,7 @@ use std::time::Duration;
 use super::balance::BalanceControl;
 use super::equalizer::EqualizerControl;
 use super::fade::FadeControl;
+use super::mono::MonoControl;
 use super::replaygain::{ReplayGainInfo, ReplayGainMode};
 
 pub const ICON_SHUFFLE: &str = "media-playlist-shuffle-symbolic";
@@ -72,6 +73,7 @@ pub(crate) struct PlaybackState {
     pub(crate) rate: f32,
     pub(crate) equalizer: EqualizerControl,
     pub(crate) balance_control: BalanceControl,
+    pub(crate) mono_control: MonoControl,
     pub(crate) replay_gain_mode: ReplayGainMode,
     pub(crate) replay_gain_prevent_clipping: bool,
     pub(crate) replay_gain_info: ReplayGainInfo,
@@ -97,6 +99,7 @@ impl Default for PlaybackState {
             rate: 1.0,
             equalizer: EqualizerControl::default(),
             balance_control: BalanceControl::default(),
+            mono_control: MonoControl::default(),
             replay_gain_mode: ReplayGainMode::Off,
             replay_gain_prevent_clipping: true,
             replay_gain_info: ReplayGainInfo::default(),

@@ -40,6 +40,8 @@ impl SettingsWindow {
         on_replay_gain_prevent_clipping_changed: Rc<dyn Fn(bool)>,
         balance_percent: i32,
         on_balance_changed: Rc<dyn Fn(i32)>,
+        mono_enabled: bool,
+        on_mono_changed: Rc<dyn Fn(bool)>,
         sidebar_templates: Rc<RefCell<SidebarTemplateCollection>>,
         on_sidebar_templates_changed: Rc<dyn Fn()>,
     ) -> Self {
@@ -197,6 +199,26 @@ impl SettingsWindow {
         balance_row.set_activatable_widget(Some(&balance_scale));
         balance_group.add(&balance_row);
         playback_page.add(&balance_group);
+
+        let mono_group = adw::PreferencesGroup::new();
+        mono_group.set_title("Моно");
+        mono_group.set_description(Some(
+            "Змішує лівий і правий канали в один сигнал та подає його на обидва виходи.",
+        ));
+
+        let mono_row = adw::ActionRow::new();
+        mono_row.set_title("Монофонічне відтворення");
+        mono_row.set_subtitle("Однаковий сигнал у лівому та правому каналах.");
+        let mono_switch = gtk::Switch::new();
+        mono_switch.set_valign(gtk::Align::Center);
+        mono_switch.set_active(mono_enabled);
+        mono_row.add_suffix(&mono_switch);
+        mono_row.set_activatable_widget(Some(&mono_switch));
+        mono_switch.connect_active_notify(move |switch| {
+            on_mono_changed(switch.is_active());
+        });
+        mono_group.add(&mono_row);
+        playback_page.add(&mono_group);
 
         // Keep the content pages in a stack; the split view provides GNOME-style navigation.
         let stack = gtk::Stack::new();
