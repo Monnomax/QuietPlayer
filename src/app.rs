@@ -595,7 +595,7 @@ fn show_window(
     let library_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     library_content.set_hexpand(true);
     library_content.set_vexpand(true);
-    side_bar.widget().set_size_request(301, -1);
+    side_bar.widget().set_size_request(300, -1);
     side_bar.widget().set_hexpand(false);
     side_bar.widget().set_vexpand(true);
 
@@ -606,7 +606,20 @@ fn show_window(
     side_bar_revealer.set_transition_duration(300);
     side_bar_revealer.set_hexpand(false);
     side_bar_revealer.set_vexpand(true);
-    side_bar_revealer.set_child(Some(side_bar.widget()));
+    // quiet-player-sidebar-vertical-separator-v1
+    // Keep the separator inside the revealer so it hides together with SideBar.
+    let sidebar_panel = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    sidebar_panel.set_hexpand(false);
+    sidebar_panel.set_vexpand(true);
+    sidebar_panel.append(side_bar.widget());
+
+    let sidebar_separator = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    sidebar_separator.set_size_request(1, -1);
+    sidebar_separator.set_vexpand(true);
+    sidebar_separator.add_css_class("quiet-player-panel-separator");
+    sidebar_panel.append(&sidebar_separator);
+
+    side_bar_revealer.set_child(Some(&sidebar_panel));
     side_bar_revealer.set_reveal_child(initial_sidebar_visible);
     library_content.append(&side_bar_revealer);
 

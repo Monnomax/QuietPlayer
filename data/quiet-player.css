@@ -169,6 +169,7 @@ window.light .quiet-player-search-entry {
 /* ----------------------------- Separators --------------------------- */
 
 .quiet-player-panel-separator {
+    min-width: 1px;
     min-height: 1px;
 }
 
@@ -253,12 +254,10 @@ progressbar.quiet-player-progress > trough > progress {
 
 window.dark .quiet-player-side-bar {
     background-color: #1a1a1a;
-    border-right: 1px solid #282828;
 }
 
 window.light .quiet-player-side-bar {
     background-color: #f5f5f6;
-    border-right: 1px solid #d8d8dc;
 }
 
 .quiet-player-sidebar-title {
