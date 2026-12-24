@@ -434,6 +434,62 @@ window.light .quiet-player-column-header-row {
     font-weight: 600;
 }
 
+/* Horizontal gap between columns. Keep header and track rows aligned. */
+.quiet-player-column-header,
+.quiet-player-track-row-grid {
+    border-spacing: 8px;
+}
+
+
+/* ColumnHeader positioning is controlled here. */
+
+.quiet-player-column-header-content {
+    border-spacing: 6px;
+}
+
+.quiet-player-column-header-label-slot {
+    min-width: 0;
+}
+
+.quiet-player-column-header-label {
+    margin-top: 0px;
+    margin-bottom: 0px;
+}
+
+.quiet-player-column-header-label-left {
+    margin-left: 0px;
+    margin-right: auto;
+}
+
+.quiet-player-column-header-label-right {
+    margin-left: auto;
+    margin-right: 0px;
+}
+
+.quiet-player-column-sort-indicator {
+    border-spacing: 6px;
+    margin-top: 0px;
+    margin-bottom: 0px;
+    margin-left: 0px;
+    margin-right: 14px;
+}
+
+.quiet-player-column-sort-priority {
+    min-width: 16px;
+    margin-top: 0px;
+    margin-bottom: 0px;
+    margin-left: 0px;
+    margin-right: 0px;
+}
+
+.quiet-player-column-sort-icon {
+    margin-top: 0px;
+    margin-bottom: 0px;
+    margin-left: 0px;
+    margin-right: 0px;
+}
+
+
 window.dark .quiet-player-column-header label,
 window.dark .quiet-player-column-header .quiet-player-column-sort-icon {
     color: #969696;
@@ -447,6 +503,19 @@ window.light .quiet-player-column-header .quiet-player-column-sort-icon {
 .quiet-player-column-resize-handle {
     min-width: 9px;
     background-color: transparent;
+}
+
+.quiet-player-column-separator {
+    min-width: 1px;
+    min-height: 20px;
+}
+
+window.dark .quiet-player-column-separator {
+    background-color: #282828;
+}
+
+window.light .quiet-player-column-separator {
+    background-color: #dcd8d8;
 }
 
 window.dark .quiet-player-column-resize-handle:hover {

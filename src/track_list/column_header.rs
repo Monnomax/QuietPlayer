@@ -38,9 +38,8 @@ impl ColumnHeader {
         grid.set_hexpand(true);
         grid.set_vexpand(false);
         grid.set_size_request(-1, 40);
-        grid.set_column_spacing(18);
-        grid.set_margin_start(18);
-        grid.set_margin_end(18);
+        grid.set_margin_start(12);
+        grid.set_margin_end(12);
         grid.set_column_homogeneous(false);
         grid.add_css_class("quiet-player-column-header");
         root.append(&grid);
@@ -195,7 +194,8 @@ impl ColumnHeader {
     pub fn set_auto_width_enabled(&self, enabled: bool) {
         self.auto_width_enabled.set(enabled);
         for handle in self.resize_handles.borrow().iter() {
-            handle.set_visible(!enabled);
+            // The divider remains visible; only pointer interaction is disabled.
+            handle.set_visible(true);
             handle.set_can_target(!enabled);
         }
     }
@@ -256,7 +256,9 @@ fn rebuild_header(
     resize_handles.borrow_mut().clear();
 
     let current_sort = sort_state.borrow().clone();
-    for (index, column) in columns::visible_specs(visible).into_iter().enumerate() {
+    let column_specs = columns::visible_specs(visible);
+    let last_column_index = column_specs.len().saturating_sub(1);
+    for (index, column) in column_specs.into_iter().enumerate() {
         let width = columns::column_width(column, &column_widths.borrow());
         let cell = gtk::Overlay::new();
         // Keep every column at its explicit width; spare viewport space stays blank.
@@ -267,38 +269,48 @@ fn rebuild_header(
         cell.set_size_request(width, 40);
         cell.set_overflow(gtk::Overflow::Hidden);
 
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         content.set_hexpand(false);
         content.set_vexpand(true);
         content.set_halign(gtk::Align::Fill);
         content.set_valign(gtk::Align::Fill);
         content.set_cursor_from_name(Some("default"));
+        content.add_css_class("quiet-player-column-header-content");
+
+        let label_slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        label_slot.set_hexpand(true);
+        label_slot.set_vexpand(true);
+        label_slot.set_halign(gtk::Align::Fill);
+        label_slot.add_css_class("quiet-player-column-header-label-slot");
 
         let label = gtk::Label::new(Some(column.label));
-        label.set_halign(gtk::Align::Fill);
-        label.set_valign(gtk::Align::Center);
-        label.set_xalign(if column.right_align { 1.0 } else { 0.0 });
-        label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.set_max_width_chars((width / 8).max(1));
         label.set_overflow(gtk::Overflow::Hidden);
-        label.set_size_request(-1, 40);
-        content.append(&label);
+        label.add_css_class("quiet-player-column-header-label");
+        label.add_css_class(if column.right_align {
+            "quiet-player-column-header-label-right"
+        } else {
+            "quiet-player-column-header-label-left"
+        });
+        label_slot.append(&label);
+        content.append(&label_slot);
 
         if let Some(priority) = current_sort
             .iter()
             .position(|(active_column, _)| active_column.as_str() == column.id)
         {
             let ascending = current_sort[priority].1;
+            let sort_indicator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            sort_indicator.add_css_class("quiet-player-column-sort-indicator");
+
             let priority_label = gtk::Label::new(Some(&(priority + 1).to_string()));
-            priority_label.set_valign(gtk::Align::Center);
-            priority_label.set_size_request(16, -1);
             priority_label.add_css_class("caption");
             priority_label.add_css_class("dim-label");
             priority_label.add_css_class("quiet-player-column-sort-priority");
             priority_label
                 .set_tooltip_text(Some(&format!("Пріоритет сортування: {}", priority + 1)));
-            content.append(&priority_label);
+            sort_indicator.append(&priority_label);
 
             let icon = gtk::Image::from_icon_name(if ascending {
                 "arrow-up-tiny-symbolic"
@@ -306,9 +318,9 @@ fn rebuild_header(
                 "arrow-down-tiny-symbolic"
             });
             icon.set_pixel_size(16);
-            icon.set_valign(gtk::Align::Center);
             icon.add_css_class("quiet-player-column-sort-icon");
-            content.append(&icon);
+            sort_indicator.append(&icon);
+            content.append(&sort_indicator);
         }
 
         let column_id = column.id.to_owned();
@@ -458,12 +470,26 @@ fn rebuild_header(
         resize_handle.set_valign(gtk::Align::Fill);
         resize_handle.set_can_target(true);
         resize_handle.set_cursor_from_name(Some("col-resize"));
-        resize_handle.set_visible(!auto_width_enabled.get());
+        // Keep the divider visible in both manual and automatic width modes.
+        resize_handle.set_visible(true);
         resize_handle.set_can_target(!auto_width_enabled.get());
         resize_handles
             .borrow_mut()
             .push(resize_handle.clone().upcast::<gtk::Widget>());
         resize_handle.add_css_class("quiet-player-column-resize-handle");
+
+        // The existing 9 px resize grip also contains the visible 1 × 20 px divider.
+        // Equal side margins center the line inside the grip without changing column width.
+        if index < last_column_index {
+            let separator = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            separator.set_size_request(1, 20);
+            separator.set_margin_start(4);
+            separator.set_margin_end(4);
+            separator.set_valign(gtk::Align::Center);
+            separator.set_can_target(false);
+            separator.add_css_class("quiet-player-column-separator");
+            resize_handle.append(&separator);
+        }
         crate::tooltips::set_tooltip_text(
             &resize_handle,
             Some("Перетягніть, щоб змінити ширину колонки"),

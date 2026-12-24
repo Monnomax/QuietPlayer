@@ -122,7 +122,6 @@ impl TrackList {
             let grid = gtk::Grid::new();
             grid.set_hexpand(true);
             grid.set_vexpand(false);
-            grid.set_column_spacing(18);
             grid.add_css_class("quiet-player-track-row-grid");
             grid.set_size_request(-1, TRACK_ROW_HEIGHT);
             row.append(&grid);
@@ -1040,10 +1039,24 @@ fn apply_equal_column_widths(
         return;
     }
 
-    // Match the header grid's 18 px side margins and 18 px inter-column gaps.
+    // Side margins remain 18 px on each side. Measure the allocated cells
+    // so CSS border-spacing also drives equal-width calculations.
     const HORIZONTAL_MARGINS: i32 = 36;
-    const COLUMN_SPACING: i32 = 18;
-    let gaps = COLUMN_SPACING * count.saturating_sub(1);
+    let column_spacing = if count > 1 {
+        let first_bounds = header_grid
+            .child_at(0, 0)
+            .and_then(|cell| cell.compute_bounds(header_grid));
+        let second_bounds = header_grid
+            .child_at(1, 0)
+            .and_then(|cell| cell.compute_bounds(header_grid));
+        let (Some(first), Some(second)) = (first_bounds, second_bounds) else {
+            return;
+        };
+        (second.x() - first.x() - first.width()).round().max(0.0) as i32
+    } else {
+        0
+    };
+    let gaps = column_spacing * count.saturating_sub(1);
     let available = (viewport_width - HORIZONTAL_MARGINS - gaps).max(0);
     let equal_width = (available / count).max(columns::MIN_COLUMN_WIDTH);
 
