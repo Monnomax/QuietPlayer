@@ -1,13 +1,3 @@
-/* ================================================================
- * Quiet Player — central stylesheet
- *
- * Theme classes are applied to the main ApplicationWindow:
- *   window.dark  — dark system color scheme
- *   window.light — light system color scheme
- *
- * Edit this file and restart Quiet Player. No Rust rebuild is needed.
- * ================================================================ */
-
 /* ------------------------------ MainBar ------------------------------ */
 
 .quiet-player-main-bar {
@@ -158,7 +148,7 @@ window.light .quiet-player-art-box {
 
 window.dark .quiet-player-search-entry {
     background-color: #282828;
-    margin-right: 20px;
+    margin-right: 60px;
 }
 
 window.light .quiet-player-search-entry {
@@ -757,7 +747,7 @@ window.dark .quiet-player-equalizer-scale slider {
 
 window.light .quiet-player-equalizer-scale slider {
     background-color: #ffffff;
-    border: 10px solid #7960b6;
+    border: 1px solid #7960b6;
 }
 
 .quiet-player-equalizer-range-hint {
@@ -765,7 +755,7 @@ window.light .quiet-player-equalizer-scale slider {
 }
 
 .quiet-player-equalizer-preset-dropdown {
-    min-width: 175px;
+    min-width: 200px;
 }
 
 /* Колір усієї поверхні вікна еквалайзера. Його можна змінювати тут. */
