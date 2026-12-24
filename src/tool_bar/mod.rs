@@ -1,3 +1,5 @@
+pub mod library_info;
+
 use adw::gtk;
 use adw::prelude::*;
 

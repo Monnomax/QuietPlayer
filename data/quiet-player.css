@@ -19,7 +19,7 @@ window.light .quiet-player-main-bar {
 }
 
 .quiet-player-control-button-shuffle {
-    color: #646464;
+    color: #505050;
     min-width: 50px;
     min-height: 50px;
     margin-top: 0;
@@ -29,7 +29,7 @@ window.light .quiet-player-main-bar {
 }
 
 .quiet-player-control-button-previous {
-    color: #646464;
+    color: #505050;
     min-width: 50px;
     min-height: 50px;
     margin-top: 0;
@@ -39,7 +39,7 @@ window.light .quiet-player-main-bar {
 }
 
 .quiet-player-control-button-play-pause {
-    color: #646464;
+    color: #505050;
     min-width: 50px;
     min-height: 50px;
     margin-top: 0;
@@ -49,7 +49,7 @@ window.light .quiet-player-main-bar {
 }
 
 .quiet-player-control-button-next {
-    color: #646464;
+    color: #505050;
     min-width: 50px;
     min-height: 50px;
     margin-top: 0;
@@ -59,7 +59,7 @@ window.light .quiet-player-main-bar {
 }
 
 .quiet-player-control-button-repeat {
-    color: #646464;
+    color: #505050;
     min-width: 50px;
     min-height: 50px;
     margin-top: 0;
@@ -834,11 +834,13 @@ window.light.quiet-player-equalizer-window {
 }
 
 .quiet-player-sidebar-template-button,
+.quiet-player-library-info-button,
 .quiet-player-equalizer-button {
     margin-right: 4px;
 }
 
 .quiet-player-sidebar-template-button:dir(rtl),
+.quiet-player-library-info-button:dir(rtl),
 .quiet-player-equalizer-button:dir(rtl) {
     margin-left: 4px;
     margin-right: 0;
@@ -940,4 +942,41 @@ window.light.quiet-player-equalizer-window {
 button.quiet-player-template-action-button {
     min-width: 34px;
     min-height: 34px;
+}
+
+/* ------------------------- Library information ----------------------- */
+
+.quiet-player-library-info-button {
+    margin-right: 4px;
+}
+
+.quiet-player-library-info-button:dir(rtl) {
+    margin-left: 4px;
+    margin-right: 0;
+}
+
+.quiet-player-library-info-content {
+    min-width: 220px;
+    padding: 8px 10px;
+    border-spacing: 6px;
+}
+
+.quiet-player-library-info-row {
+    min-height: 24px;
+    border-spacing: 18px;
+}
+
+.quiet-player-library-info-label,
+.quiet-player-library-info-value {
+    font-size: 13px;
+}
+
+.quiet-player-library-info-value {
+    font-weight: 600;
+}
+
+.quiet-player-library-info-separator {
+    min-height: 1px;
+    margin-top: 3px;
+    margin-bottom: 3px;
 }

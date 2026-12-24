@@ -26,6 +26,7 @@ use crate::side_bar::{
     NavigationState as SideBarNavigationState, SideBar, SidebarMode, SidebarSelection,
 };
 use crate::sidebar_template::{AudioTag, SidebarTemplateCollection, TagFilter};
+use crate::tool_bar::library_info::{LibraryInfoPopover, LibrarySummary};
 use crate::tool_bar::ToolBar;
 use crate::track_list::{TrackList, ViewState as TrackListViewState};
 
@@ -251,7 +252,7 @@ fn legacy_track_filters(artist: Option<String>, album: Option<String>) -> Vec<Ta
 }
 
 fn start_library_scan(
-    result: Arc<Mutex<Option<Vec<TrackInfo>>>>,
+    result: Arc<Mutex<Option<(Vec<TrackInfo>, LibrarySummary)>>>,
     progress: Arc<Mutex<ScanProgress>>,
     library_stats: Arc<LibraryStatsStore>,
 ) {
@@ -269,11 +270,12 @@ fn start_library_scan(
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             *progress = snapshot;
         });
+        let summary = LibrarySummary::from_tracks(&tracks);
         library_stats.ensure_tracks(&tracks);
         let mut slot = result
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *slot = Some(tracks);
+        *slot = Some((tracks, summary));
     });
 }
 
@@ -671,7 +673,7 @@ fn show_window(
         })
     }));
 
-    let pending_tracks = Arc::new(Mutex::new(None::<Vec<TrackInfo>>));
+    let pending_tracks = Arc::new(Mutex::new(None::<(Vec<TrackInfo>, LibrarySummary)>));
     let scan_progress = Arc::new(Mutex::new(ScanProgress::default()));
     // None means the initial scan or a requested rescan has not finished yet.
     start_library_scan(
@@ -1074,6 +1076,9 @@ fn show_window(
     spacer.set_hexpand(true);
     tool_bar.panel().append(&spacer);
 
+    let library_info = LibraryInfoPopover::new();
+    tool_bar.panel().append(library_info.widget());
+
     let equalizer_icon_file = gio::File::for_path(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("data/icons/hicolor/scalable/actions/multimedia-equalizer-symbolic.svg"),
@@ -1163,6 +1168,7 @@ fn show_window(
     let weak_window_for_scan = window.downgrade();
     let track_list_for_scan = track_list.clone();
     let side_bar_for_scan = side_bar.clone();
+    let library_info_for_scan = library_info.clone();
     let main_bar_for_scan = main_bar.clone();
     let pending_library_view_restore_for_scan = Rc::clone(&pending_library_view_restore);
     let app_state_for_scan = Rc::clone(&app_state);
@@ -1191,7 +1197,8 @@ fn show_window(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
-        if let Some(tracks) = completed_tracks {
+        if let Some((tracks, summary)) = completed_tracks {
+            library_info_for_scan.set_summary(&summary);
             side_bar_for_scan.set_tracks(&tracks);
             track_list_for_scan.set_tracks(&tracks);
             // set_tracks() retains TrackList.sort_state and sorts the newly scanned
