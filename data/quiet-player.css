@@ -980,3 +980,159 @@ button.quiet-player-template-action-button {
     margin-top: 3px;
     margin-bottom: 3px;
 }
+
+/* ---------------------------- Track Info ----------------------------- */
+
+window.dark.quiet-player-track-info-window {
+    background-color: #1a1a1a;
+}
+
+window.light.quiet-player-track-info-window {
+    background-color: #f5f5f6;
+}
+
+.quiet-player-track-info-root {
+    border-spacing: 0;
+}
+
+.quiet-player-track-info-header {
+    padding: 22px 24px;
+    border-spacing: 18px;
+}
+
+picture.quiet-player-track-info-artwork {
+    min-width: 100px;
+    min-height: 100px;
+    border-radius: 10px;
+    background-color: rgba(127, 127, 127, 0.12);
+}
+
+label.quiet-player-track-info-title {
+    font-size: 19px;
+    font-weight: 700;
+}
+
+label.quiet-player-track-info-subtitle {
+    font-size: 13px;
+    color: #969696;
+}
+
+.quiet-player-track-info-notebook {
+    margin: 0 16px 14px;
+}
+
+.quiet-player-track-info-grid {
+    padding: 18px 12px 24px;
+}
+
+label.quiet-player-track-info-label {
+    min-width: 156px;
+    color: #929292;
+    font-size: 12px;
+}
+
+label.quiet-player-track-info-value {
+    font-size: 13px;
+}
+
+.quiet-player-track-context-menu {
+    min-width: 156px;
+    padding: 4px;
+}
+
+button.quiet-player-track-context-menu-item {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 6px;
+}
+
+/* ---------------- Track Info: seamless surface and centered tabs ---------------- */
+
+/* Use one continuous surface throughout Track Info, in either color scheme. */
+window.dark.quiet-player-track-info-window,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-root,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-header,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-tabs,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-stack,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-page,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-page viewport,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-grid,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-artwork {
+    background-color: #1a1a1a;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+window.light.quiet-player-track-info-window,
+window.light.quiet-player-track-info-window .quiet-player-track-info-root,
+window.light.quiet-player-track-info-window .quiet-player-track-info-header,
+window.light.quiet-player-track-info-window .quiet-player-track-info-tabs,
+window.light.quiet-player-track-info-window .quiet-player-track-info-stack,
+window.light.quiet-player-track-info-window .quiet-player-track-info-page,
+window.light.quiet-player-track-info-window .quiet-player-track-info-page viewport,
+window.light.quiet-player-track-info-window .quiet-player-track-info-grid,
+window.light.quiet-player-track-info-window .quiet-player-track-info-artwork {
+    background-color: #f5f5f6;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+.quiet-player-track-info-tabs {
+    min-height: 46px;
+    padding: 0;
+    margin: 0;
+}
+
+
+.quiet-player-track-info-page,
+.quiet-player-track-info-page viewport,
+.quiet-player-track-info-stack {
+    border: none;
+    background-image: none;
+    box-shadow: none;
+}
+
+/* .quiet-player-track-info-header-fields-v1 */
+/* ---------------- Track Info: 100px artwork and search-like fields ---------------- */
+
+/* The image itself starts 20px from the left and top edges. */
+.quiet-player-track-info-header {
+    padding: 0;
+    border-spacing: 20px;
+}
+
+picture.quiet-player-track-info-artwork {
+    min-width: 100px;
+    min-height: 100px;
+    margin-left: 20px;
+    margin-top: 20px;
+}
+
+/* 130px caption column + 10px column gap = value fields start at x=140px. */
+.quiet-player-track-info-grid {
+    padding: 18px 12px 24px 0;
+}
+
+label.quiet-player-track-info-label {
+    min-width: 130px;
+}
+
+entry.quiet-player-track-info-value-entry {
+    min-width: 0;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background-image: none;
+    box-shadow: none;
+}
+
+window.dark entry.quiet-player-track-info-value-entry {
+    background-color: #282828;
+    color: #aaaaaa;
+}
+
+window.light entry.quiet-player-track-info-value-entry {
+    background-color: #eeeeee;
+    color: #252529;
+}

@@ -63,6 +63,7 @@ pub struct TrackList {
 impl TrackList {
     pub fn new<F>(
         on_track_activated: F,
+        on_track_info: Rc<dyn Fn(TrackInfo)>,
         initial_sort_state: SortState,
         initial_auto_column_width: bool,
         initial_ignore_articles_in_artist_sorting: bool,
@@ -105,6 +106,10 @@ impl TrackList {
         let realized_rows = Rc::new(RefCell::new(
             Vec::<(PathBuf, glib::WeakRef<gtk::Widget>)>::new(),
         ));
+        let selection_model_for_context = selection_model.clone();
+        let tracks_for_context = Rc::clone(&tracks);
+        let indices_for_context = Rc::clone(&visible_track_indices);
+        let on_track_info_for_context = Rc::clone(&on_track_info);
         let factory = gtk::SignalListItemFactory::new();
         let auto_width_for_factory = Rc::clone(&auto_column_width_enabled);
 
@@ -125,6 +130,79 @@ impl TrackList {
             grid.add_css_class("quiet-player-track-row-grid");
             grid.set_column_homogeneous(auto_width_for_factory.get());
             row.append(&grid);
+
+            // Each virtualized row owns a lightweight context popover. The row's
+            // ListItem position is read at click time because GTK reuses rows.
+            let item_weak = item.downgrade();
+            let popover = gtk::Popover::new();
+            popover.set_has_arrow(false);
+            popover.set_autohide(true);
+            popover.set_position(gtk::PositionType::Bottom);
+
+            let context_menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            context_menu.add_css_class("quiet-player-track-context-menu");
+            let info_button = gtk::Button::with_label("Інформація");
+            info_button.set_has_frame(false);
+            info_button.add_css_class("flat");
+            info_button.add_css_class("quiet-player-track-context-menu-item");
+            context_menu.append(&info_button);
+            popover.set_child(Some(&context_menu));
+            popover.set_parent(&row);
+
+            let item_for_info = item_weak.clone();
+            let tracks_for_info = Rc::clone(&tracks_for_context);
+            let indices_for_info = Rc::clone(&indices_for_context);
+            let callback_for_info = Rc::clone(&on_track_info_for_context);
+            let popover_for_info = popover.downgrade();
+            info_button.connect_clicked(move |_| {
+                let Some(item) = item_for_info.upgrade() else {
+                    return;
+                };
+                let position = item.position();
+                let Some(track_index) = indices_for_info.borrow().get(position as usize).copied()
+                else {
+                    return;
+                };
+                let Some(track) = tracks_for_info.borrow().get(track_index).cloned() else {
+                    return;
+                };
+                if let Some(popover) = popover_for_info.upgrade() {
+                    popover.popdown();
+                }
+                callback_for_info(track);
+            });
+
+            let selection_for_context = selection_model_for_context.clone();
+            let item_for_context = item_weak;
+            let popover_for_context = popover.downgrade();
+            let context_click = gtk::GestureClick::new();
+            context_click.set_button(gtk::gdk::BUTTON_SECONDARY);
+            context_click.set_propagation_phase(gtk::PropagationPhase::Capture);
+            context_click.connect_pressed(move |gesture, _presses, x, y| {
+                let Some(item) = item_for_context.upgrade() else {
+                    return;
+                };
+                let position = item.position();
+                if position == u32::MAX {
+                    return;
+                }
+
+                // Right-clicking an unselected row selects only that row.
+                // Right-clicking an already selected row preserves multi-selection.
+                if !selection_for_context.is_selected(position) {
+                    selection_for_context.select_item(position, true);
+                }
+
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(popover) = popover_for_context.upgrade() {
+                    let pointing_to =
+                        gtk::gdk::Rectangle::new(x.round() as i32, y.round() as i32, 1, 1);
+                    popover.set_pointing_to(Some(&pointing_to));
+                    popover.popup();
+                }
+            });
+            row.add_controller(context_click);
+
             item.set_child(Some(&row));
         });
 

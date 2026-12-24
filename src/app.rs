@@ -483,6 +483,11 @@ fn show_window(
         Rc::new(RefCell::new(None));
     let side_bar_for_track_activation = Rc::clone(&side_bar_slot);
     let context_for_track_activation = Rc::clone(&playback_library_context);
+    // Track Info is an independent top-level application window.
+    let track_info_application = app.clone();
+    let on_track_info: Rc<dyn Fn(TrackInfo)> = Rc::new(move |track| {
+        crate::track_info::present(&track_info_application, &track);
+    });
     let track_list = TrackList::new(
         move |path, track_list_view_state| {
             let side_bar_state = side_bar_for_track_activation
@@ -507,6 +512,7 @@ fn show_window(
                 &path,
             );
         },
+        Rc::clone(&on_track_info),
         initial_sort_state,
         initial_auto_column_width,
         initial_ignore_articles_in_artist_sorting,

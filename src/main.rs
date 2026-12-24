@@ -12,6 +12,7 @@ mod sidebar_template;
 mod style;
 mod tool_bar;
 mod tooltips;
+mod track_info;
 mod track_list;
 
 fn main() -> adw::glib::ExitCode {
