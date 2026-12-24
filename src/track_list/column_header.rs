@@ -37,7 +37,7 @@ impl ColumnHeader {
         let grid = gtk::Grid::new();
         grid.set_hexpand(true);
         grid.set_vexpand(false);
-        grid.set_column_homogeneous(false);
+        grid.set_column_homogeneous(auto_width_enabled.get());
         grid.add_css_class("quiet-player-column-header");
         root.append(&grid);
         let resize_handles = Rc::new(RefCell::new(Vec::<gtk::Widget>::new()));
@@ -187,6 +187,7 @@ impl ColumnHeader {
 
     pub fn set_auto_width_enabled(&self, enabled: bool) {
         self.auto_width_enabled.set(enabled);
+        self.grid.set_column_homogeneous(enabled);
         for handle in self.resize_handles.borrow().iter() {
             // The divider remains visible; only pointer interaction is disabled.
             handle.set_visible(true);

@@ -106,10 +106,11 @@ impl TrackList {
             Vec::<(PathBuf, glib::WeakRef<gtk::Widget>)>::new(),
         ));
         let factory = gtk::SignalListItemFactory::new();
+        let auto_width_for_factory = Rc::clone(&auto_column_width_enabled);
 
         // Setup runs only for list items GTK needs to keep around. The same
         // widgets are rebound as the user scrolls through the library.
-        factory.connect_setup(|_, object| {
+        factory.connect_setup(move |_, object| {
             let item = object
                 .downcast_ref::<gtk::ListItem>()
                 .expect("GtkSignalListItemFactory must provide GtkListItem");
@@ -122,6 +123,7 @@ impl TrackList {
             grid.set_hexpand(true);
             grid.set_vexpand(false);
             grid.add_css_class("quiet-player-track-row-grid");
+            grid.set_column_homogeneous(auto_width_for_factory.get());
             row.append(&grid);
             item.set_child(Some(&row));
         });
@@ -519,6 +521,7 @@ impl TrackList {
     pub fn set_auto_column_width_enabled(&self, enabled: bool) {
         self.auto_column_width_enabled.set(enabled);
         self.header.set_auto_width_enabled(enabled);
+        set_realized_track_grid_homogeneous(&self.list_view, enabled);
 
         if enabled {
             let visible = self.visible_columns.borrow().clone();
@@ -1035,9 +1038,9 @@ fn apply_equal_column_widths(
         return;
     }
 
-    // Side margins remain 18 px on each side. Measure the allocated cells
-    // so CSS border-spacing also drives equal-width calculations.
-    const HORIZONTAL_MARGINS: i32 = 36;
+    // CSS applies 12 px margins to both sides of the header and track-row grids.
+    // Measure the allocated cells so CSS border-spacing drives the gap calculation.
+    const HORIZONTAL_MARGINS: i32 = 24;
     let column_spacing = if count > 1 {
         let first_bounds = header_grid
             .child_at(0, 0)
@@ -1098,6 +1101,24 @@ fn update_realized_column_width(list_view: &gtk::ListView, column_index: usize, 
     }
 
     visit(list_view.upcast_ref(), column_index, width);
+}
+
+fn set_realized_track_grid_homogeneous(list_view: &gtk::ListView, homogeneous: bool) {
+    fn visit(widget: &gtk::Widget, homogeneous: bool) {
+        if widget.has_css_class("quiet-player-track-row-grid") {
+            if let Ok(grid) = widget.clone().downcast::<gtk::Grid>() {
+                grid.set_column_homogeneous(homogeneous);
+            }
+        }
+
+        let mut child = widget.first_child();
+        while let Some(current) = child {
+            child = current.next_sibling();
+            visit(&current, homogeneous);
+        }
+    }
+
+    visit(list_view.upcast_ref(), homogeneous);
 }
 
 fn update_playing_rows(
