@@ -116,14 +116,12 @@ impl TrackList {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             row.set_hexpand(true);
             row.set_vexpand(false);
-            row.set_size_request(-1, TRACK_ROW_HEIGHT);
             row.add_css_class("quiet-player-track-row");
 
             let grid = gtk::Grid::new();
             grid.set_hexpand(true);
             grid.set_vexpand(false);
             grid.add_css_class("quiet-player-track-row-grid");
-            grid.set_size_request(-1, TRACK_ROW_HEIGHT);
             row.append(&grid);
             item.set_child(Some(&row));
         });
@@ -191,7 +189,7 @@ impl TrackList {
                 let width = columns::column_width(column, &widths);
                 label.set_max_width_chars((width / 8).max(1));
                 label.set_overflow(gtk::Overflow::Hidden);
-                label.set_size_request(width, TRACK_ROW_HEIGHT);
+                label.set_size_request(width, -1);
                 crate::tooltips::set_tooltip_text(&label, Some(&value));
                 grid.attach(&label, column_index as i32, 0, 1, 1);
             }
@@ -229,7 +227,6 @@ impl TrackList {
         for position in 0..ROW_FILLER_CAPACITY {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             row.set_hexpand(true);
-            row.set_size_request(-1, TRACK_ROW_HEIGHT);
             row.add_css_class("quiet-player-track-row");
             row.add_css_class(if position % 2 == 0 {
                 "quiet-player-track-row-odd"
@@ -404,7 +401,6 @@ impl TrackList {
         root.append(&header_scroll);
 
         let separator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        separator.set_size_request(-1, 1);
         separator.set_hexpand(true);
         separator.add_css_class("quiet-player-panel-separator");
         root.append(&separator);
@@ -1011,7 +1007,7 @@ fn apply_header_grid_widths(
         let Some(cell) = header_grid.child_at(index as i32, 0) else {
             continue;
         };
-        cell.set_size_request(width, 40);
+        cell.set_size_request(width, -1);
 
         if let Ok(overlay) = cell.downcast::<gtk::Overlay>() {
             if let Some(content) = overlay.child() {
@@ -1088,7 +1084,7 @@ fn update_realized_column_width(list_view: &gtk::ListView, column_index: usize, 
                     .child_at(column_index as i32, 0)
                     .and_then(|cell| cell.downcast::<gtk::Label>().ok())
                 {
-                    label.set_size_request(width, TRACK_ROW_HEIGHT);
+                    label.set_size_request(width, -1);
                     label.set_max_width_chars((width / 8).max(1));
                 }
             }

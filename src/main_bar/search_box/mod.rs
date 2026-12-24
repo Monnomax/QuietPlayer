@@ -11,7 +11,7 @@ pub struct SearchBox {
 impl SearchBox {
     pub fn new() -> Self {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        root.set_size_request(300, 60);
+        root.add_css_class("quiet-player-search-box");
         root.set_hexpand(false);
         root.set_vexpand(false);
 
@@ -19,7 +19,6 @@ impl SearchBox {
         entry.add_css_class("quiet-player-search-entry");
         entry.set_focus_on_click(true);
         entry.set_placeholder_text(Some("Пошук"));
-        entry.set_size_request(260, -1);
         entry.set_halign(gtk::Align::Center);
         entry.set_valign(gtk::Align::Center);
         root.append(&entry);

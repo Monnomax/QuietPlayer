@@ -37,7 +37,6 @@ impl MainBar {
         top_panel.add_css_class("quiet-player-main-bar");
         top_panel.set_hexpand(true);
         top_panel.set_vexpand(false);
-        top_panel.set_size_request(-1, 60);
 
         let controls = control_box::ControlBox::new(
             Rc::clone(&controller),
@@ -60,7 +59,6 @@ impl MainBar {
 
         // Keep the 1 px separator under MainBar aligned with the window border.
         let separator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        separator.set_size_request(-1, 1);
         separator.add_css_class("quiet-player-panel-separator");
         root.append(&separator);
 

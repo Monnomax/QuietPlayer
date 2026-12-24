@@ -113,17 +113,12 @@ impl SideBar {
         F: Fn(SidebarSelection) + 'static,
     {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.set_size_request(300, -1);
         root.set_hexpand(false);
         root.set_vexpand(true);
         root.add_css_class("quiet-player-side-bar");
 
         let title = gtk::Label::new(Some("Фонотека"));
         title.set_xalign(0.0);
-        title.set_margin_start(16);
-        title.set_margin_end(12);
-        title.set_margin_top(13);
-        title.set_margin_bottom(13);
         title.add_css_class("quiet-player-sidebar-title");
         root.append(&title);
 
@@ -140,7 +135,6 @@ impl SideBar {
         root.append(&alphabet_search);
 
         let separator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        separator.set_size_request(-1, 1);
         separator.add_css_class("quiet-player-panel-separator");
         root.append(&separator);
 
@@ -1041,7 +1035,6 @@ fn sidebar_row(position: usize) -> gtk::Box {
     row.set_hexpand(true);
     row.set_halign(gtk::Align::Fill);
     row.set_vexpand(false);
-    row.set_size_request(-1, 30);
     row.add_css_class("quiet-player-sidebar-row");
     row.add_css_class(if position % 2 == 0 {
         "quiet-player-sidebar-row-odd"
@@ -1156,7 +1149,6 @@ fn rebuild_alphabet_search(
         let letter = gtk::Label::new(Some(&initial));
         letter.set_halign(gtk::Align::Center);
         letter.set_valign(gtk::Align::Center);
-        letter.set_size_request(20, 20);
         letter.set_can_target(true);
         letter.set_focusable(false);
         letter.add_css_class("quiet-player-alphabet-search-letter");

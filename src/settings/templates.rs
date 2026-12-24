@@ -119,7 +119,7 @@ fn rebuild_creation_group(
     let labels: Vec<&str> = available_tags.iter().map(|tag| tag.label()).collect();
     let dropdown = gtk::DropDown::from_strings(&labels);
     dropdown.set_hexpand(true);
-    dropdown.set_size_request(100, -1);
+    dropdown.add_css_class("quiet-player-template-tag-dropdown");
     dropdown.set_valign(gtk::Align::Center);
     dropdown.set_sensitive(!available_tags.is_empty() && draft.borrow().len() < 8);
 
@@ -129,7 +129,7 @@ fn rebuild_creation_group(
         .valign(gtk::Align::Center)
         .build();
     add_button.add_css_class("flat");
-    add_button.set_size_request(34, 34);
+    add_button.add_css_class("quiet-player-template-action-button");
     add_button.set_sensitive(!available_tags.is_empty() && draft.borrow().len() < 8);
     crate::tooltips::set_tooltip_text(&add_button, Some("Додати рівень"));
 
@@ -180,7 +180,7 @@ fn rebuild_creation_group(
             .valign(gtk::Align::Center)
             .build();
         direction_button.add_css_class("flat");
-        direction_button.set_size_request(34, 34);
+        direction_button.add_css_class("quiet-player-template-action-button");
         crate::tooltips::set_tooltip_text(&direction_button, Some("Змінити напрямок сортування"));
 
         let remove_button = gtk::Button::builder()
@@ -189,7 +189,7 @@ fn rebuild_creation_group(
             .valign(gtk::Align::Center)
             .build();
         remove_button.add_css_class("flat");
-        remove_button.set_size_request(34, 34);
+        remove_button.add_css_class("quiet-player-template-action-button");
         crate::tooltips::set_tooltip_text(&remove_button, Some("Видалити рівень"));
         row.add_suffix(&direction_button);
         row.add_suffix(&remove_button);
@@ -355,7 +355,7 @@ fn rebuild_saved_templates(
                     .valign(gtk::Align::Center)
                     .build();
                 direction_button.add_css_class("flat");
-                direction_button.set_size_request(34, 34);
+                direction_button.add_css_class("quiet-player-template-action-button");
                 crate::tooltips::set_tooltip_text(
                     &direction_button,
                     Some("Змінити напрямок сортування"),
@@ -423,7 +423,7 @@ fn rebuild_saved_templates(
                 .valign(gtk::Align::Center)
                 .build();
             delete_button.add_css_class("flat");
-            delete_button.set_size_request(34, 34);
+            delete_button.add_css_class("quiet-player-template-action-button");
             crate::tooltips::set_tooltip_text(&delete_button, Some("Видалити шаблон"));
             expander.add_suffix(&delete_button);
 

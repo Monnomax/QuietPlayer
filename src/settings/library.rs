@@ -30,7 +30,7 @@ pub(super) fn build_library_page(parent: &adw::ApplicationWindow) -> Preferences
         .build();
     crate::tooltips::set_tooltip_text(&add_button, Some("Додати теку"));
     add_button.add_css_class("flat");
-    add_button.set_size_request(40, 40);
+    add_button.add_css_class("quiet-player-library-source-action-button");
     add_row.add_suffix(&add_button);
     add_row.set_activatable_widget(Some(&add_button));
     group.add(&add_row);
@@ -109,7 +109,7 @@ fn append_source_row(group: &PreferencesGroup, path: PathBuf, sources: Rc<RefCel
         .build();
     crate::tooltips::set_tooltip_text(&remove_button, Some("Видалити джерело"));
     remove_button.add_css_class("flat");
-    remove_button.set_size_request(40, 40);
+    remove_button.add_css_class("quiet-player-library-source-action-button");
     row.add_suffix(&remove_button);
 
     let group_for_remove = group.downgrade();

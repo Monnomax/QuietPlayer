@@ -723,7 +723,7 @@ window.light .quiet-player-equalizer-range-hint {
 
 .quiet-player-equalizer-scale {
     min-width: 38px;
-    min-height: 185px;
+    min-height: 190px;
     padding: 0;
 }
 
@@ -775,4 +775,179 @@ window.dark.quiet-player-equalizer-window {
 
 window.light.quiet-player-equalizer-window {
     background-color: #f5f5f6;
+}
+
+/* ---------------------- CSS-owned static layout ---------------------- */
+
+/* MainBar and its fixed-width control groups. */
+.quiet-player-control-box {
+    min-width: 300px;
+    min-height: 60px;
+}
+
+.quiet-player-art-box {
+    min-width: 50px;
+    min-height: 50px;
+}
+
+.quiet-player-artwork-image {
+    min-width: 50px;
+    min-height: 50px;
+}
+
+.quiet-player-info-box {
+    min-width: 0;
+}
+
+.quiet-player-info-text {
+    border-spacing: 1px;
+}
+
+.quiet-player-search-box {
+    min-width: 300px;
+    min-height: 60px;
+}
+
+.quiet-player-search-entry {
+    min-width: 260px;
+}
+
+/* SideBar and bottom toolbar. */
+.quiet-player-side-bar {
+    min-width: 300px;
+}
+
+.quiet-player-sidebar-title {
+    margin-left: 16px;
+    margin-right: 12px;
+    margin-top: 13px;
+    margin-bottom: 13px;
+}
+
+.quiet-player-sidebar-title:dir(rtl) {
+    margin-left: 12px;
+    margin-right: 16px;
+}
+
+.quiet-player-tool-bar-panel {
+    min-height: 40px;
+}
+
+.quiet-player-sidebar-toggle-button {
+    margin-left: 8px;
+    margin-right: 4px;
+}
+
+.quiet-player-sidebar-toggle-button:dir(rtl) {
+    margin-left: 4px;
+    margin-right: 8px;
+}
+
+.quiet-player-sidebar-template-button,
+.quiet-player-equalizer-button {
+    margin-right: 4px;
+}
+
+.quiet-player-sidebar-template-button:dir(rtl),
+.quiet-player-equalizer-button:dir(rtl) {
+    margin-left: 4px;
+    margin-right: 0;
+}
+
+.quiet-player-settings-button-last {
+    margin-right: 8px;
+}
+
+.quiet-player-settings-button-last:dir(rtl) {
+    margin-left: 8px;
+    margin-right: 0;
+}
+
+.quiet-player-template-popover-box {
+    border-spacing: 4px;
+    margin: 8px;
+}
+
+/* TrackList header and its interactive resize grip. */
+.quiet-player-column-header-row,
+.quiet-player-column-header,
+.quiet-player-column-header-cell {
+    min-height: 40px;
+}
+
+.quiet-player-column-header {
+    margin-left: 12px;
+    margin-right: 12px;
+}
+
+.quiet-player-column-header-menu {
+    border-spacing: 6px;
+    margin: 10px 12px;
+}
+
+.quiet-player-column-header-menu-heading {
+    margin-top: 6px;
+}
+
+.quiet-player-column-separator {
+    margin-left: 4px;
+    margin-right: 4px;
+}
+
+.quiet-player-column-header-dragging {
+    opacity: 0.62;
+}
+
+.quiet-player-track-row label {
+    min-height: 34px;
+}
+
+/* Equalizer layout: spacing and fixed control geometry are style values. */
+.quiet-player-equalizer {
+    border-spacing: 14px;
+    margin: 18px 20px;
+}
+
+.quiet-player-equalizer-bands {
+    border-spacing: 2px;
+}
+
+.quiet-player-equalizer-column {
+    border-spacing: 7px;
+}
+
+/* Settings window and its compact controls. */
+.quiet-player-wheel-scroll-spin {
+    min-width: 76px;
+}
+
+.quiet-player-balance-scale {
+    min-width: 260px;
+}
+
+.quiet-player-settings-search-box {
+    margin: 10px 12px 8px;
+}
+
+.quiet-player-settings-navigation-list {
+    margin: 8px;
+}
+
+.quiet-player-settings-navigation-row-content {
+    border-spacing: 12px;
+    margin: 7px 10px;
+}
+
+.quiet-player-library-source-action-button {
+    min-width: 40px;
+    min-height: 40px;
+}
+
+.quiet-player-template-tag-dropdown {
+    min-width: 100px;
+}
+
+button.quiet-player-template-action-button {
+    min-width: 34px;
+    min-height: 34px;
 }

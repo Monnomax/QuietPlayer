@@ -24,11 +24,10 @@ impl InfoBox {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.set_hexpand(true);
         root.set_vexpand(false);
-        root.set_size_request(0, -1);
         root.set_overflow(gtk::Overflow::Hidden);
         root.add_css_class("quiet-player-info-box");
 
-        let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
         text.set_hexpand(true);
         text.set_vexpand(true);
         text.set_valign(gtk::Align::Center);

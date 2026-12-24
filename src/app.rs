@@ -595,7 +595,6 @@ fn show_window(
     let library_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     library_content.set_hexpand(true);
     library_content.set_vexpand(true);
-    side_bar.widget().set_size_request(300, -1);
     side_bar.widget().set_hexpand(false);
     side_bar.widget().set_vexpand(true);
 
@@ -614,7 +613,6 @@ fn show_window(
     sidebar_panel.append(side_bar.widget());
 
     let sidebar_separator = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    sidebar_separator.set_size_request(1, -1);
     sidebar_separator.set_vexpand(true);
     sidebar_separator.add_css_class("quiet-player-panel-separator");
     sidebar_panel.append(&sidebar_separator);
@@ -949,9 +947,8 @@ fn show_window(
     );
     sidebar_toggle_button.add_css_class("flat");
     sidebar_toggle_button.add_css_class("quiet-player-settings-button");
+    sidebar_toggle_button.add_css_class("quiet-player-sidebar-toggle-button");
     sidebar_toggle_button.set_valign(gtk::Align::Center);
-    sidebar_toggle_button.set_margin_start(8);
-    sidebar_toggle_button.set_margin_end(4);
 
     let side_bar_revealer_for_button = side_bar_revealer.clone();
     let sidebar_toggle_image_for_button = sidebar_toggle_image.clone();
@@ -987,18 +984,15 @@ fn show_window(
     sidebar_template_menu_button.set_focusable(false);
     sidebar_template_menu_button.add_css_class("flat");
     sidebar_template_menu_button.add_css_class("quiet-player-settings-button");
+    sidebar_template_menu_button.add_css_class("quiet-player-sidebar-template-button");
     sidebar_template_menu_button.set_valign(gtk::Align::Center);
-    sidebar_template_menu_button.set_margin_end(4);
     crate::tooltips::set_tooltip_text(&sidebar_template_menu_button, Some("Вибрати режим SideBar"));
 
     let template_popover = gtk::Popover::new();
     template_popover.set_has_arrow(true);
     template_popover.set_autohide(true);
-    let template_menu_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    template_menu_box.set_margin_top(8);
-    template_menu_box.set_margin_bottom(8);
-    template_menu_box.set_margin_start(8);
-    template_menu_box.set_margin_end(8);
+    let template_menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    template_menu_box.add_css_class("quiet-player-template-popover-box");
     template_popover.set_child(Some(&template_menu_box));
     sidebar_template_menu_button.set_popover(Some(&template_popover));
 
@@ -1097,7 +1091,6 @@ fn show_window(
     equalizer_button.add_css_class("quiet-player-settings-button");
     equalizer_button.add_css_class("quiet-player-equalizer-button");
     equalizer_button.set_valign(gtk::Align::Center);
-    equalizer_button.set_margin_end(4);
     let equalizer_window_for_button = equalizer_window.clone();
     equalizer_button.connect_clicked(move |_| equalizer_window_for_button.present());
     tool_bar.panel().append(&equalizer_button);
@@ -1117,8 +1110,8 @@ fn show_window(
     crate::tooltips::set_tooltip_text(&settings_button, Some("Налаштування"));
     settings_button.add_css_class("flat");
     settings_button.add_css_class("quiet-player-settings-button");
+    settings_button.add_css_class("quiet-player-settings-button-last");
     settings_button.set_valign(gtk::Align::Center);
-    settings_button.set_margin_end(8);
 
     let settings_window_for_button = settings_window.clone();
     settings_button.connect_clicked(move |_| settings_window_for_button.present());

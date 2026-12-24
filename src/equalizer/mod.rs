@@ -318,11 +318,7 @@ impl EqualizerWindow {
             }
         });
 
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
-        root.set_margin_start(20);
-        root.set_margin_end(20);
-        root.set_margin_top(18);
-        root.set_margin_bottom(18);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("quiet-player-equalizer");
 
         let header = gtk::CenterBox::new();
@@ -371,14 +367,16 @@ impl EqualizerWindow {
         let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
         root.append(&separator);
 
-        let bands = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let bands = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bands.add_css_class("quiet-player-equalizer-bands");
         bands.set_hexpand(true);
         bands.set_vexpand(true);
         bands.set_homogeneous(true);
 
         let scales: Rc<RefCell<Vec<gtk::Scale>>> = Rc::new(RefCell::new(Vec::with_capacity(10)));
         for (index, frequency) in BAND_FREQUENCIES.iter().copied().enumerate() {
-            let column = gtk::Box::new(gtk::Orientation::Vertical, 7);
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            column.add_css_class("quiet-player-equalizer-column");
             column.set_hexpand(true);
             column.set_vexpand(true);
             column.set_halign(gtk::Align::Center);
@@ -392,7 +390,6 @@ impl EqualizerWindow {
             scale.set_draw_value(false);
             scale.set_digits(1);
             scale.set_increments(0.5, 3.0);
-            scale.set_size_request(38, 190);
             scale.set_vexpand(true);
             scale.set_valign(gtk::Align::Fill);
             scale.set_value(f64::from(gains_db[index].clamp(-12.0, 12.0)));

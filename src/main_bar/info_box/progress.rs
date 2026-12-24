@@ -18,7 +18,6 @@ impl TrackProgress {
         bar.set_show_text(false);
         bar.set_hexpand(true);
         bar.set_vexpand(false);
-        bar.set_size_request(-1, 5);
         bar.add_css_class("quiet-player-progress");
         bar.set_can_target(true);
         bar.set_cursor_from_name(Some("pointer"));

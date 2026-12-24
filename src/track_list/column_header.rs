@@ -37,9 +37,6 @@ impl ColumnHeader {
         let grid = gtk::Grid::new();
         grid.set_hexpand(true);
         grid.set_vexpand(false);
-        grid.set_size_request(-1, 40);
-        grid.set_margin_start(12);
-        grid.set_margin_end(12);
         grid.set_column_homogeneous(false);
         grid.add_css_class("quiet-player-column-header");
         root.append(&grid);
@@ -57,17 +54,14 @@ impl ColumnHeader {
             &resize_handles,
         );
 
-        let menu_content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        menu_content.set_margin_top(10);
-        menu_content.set_margin_bottom(10);
-        menu_content.set_margin_start(12);
-        menu_content.set_margin_end(12);
+        let menu_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu_content.add_css_class("quiet-player-column-header-menu");
 
         for group in GROUPS {
             let heading = gtk::Label::new(Some(group));
             heading.set_halign(gtk::Align::Start);
             heading.add_css_class("heading");
-            heading.set_margin_top(6);
+            heading.add_css_class("quiet-player-column-header-menu-heading");
             menu_content.append(&heading);
 
             for column in COLUMNS.iter().filter(|column| column.group == *group) {
@@ -206,7 +200,7 @@ impl ColumnHeader {
             let Some(cell) = self.grid.child_at(index as i32, 0) else {
                 continue;
             };
-            cell.set_size_request(width, 40);
+            cell.set_size_request(width, -1);
 
             if let Ok(overlay) = cell.downcast::<gtk::Overlay>() {
                 if let Some(content) = overlay.child() {
@@ -261,12 +255,13 @@ fn rebuild_header(
     for (index, column) in column_specs.into_iter().enumerate() {
         let width = columns::column_width(column, &column_widths.borrow());
         let cell = gtk::Overlay::new();
+        cell.add_css_class("quiet-player-column-header-cell");
         // Keep every column at its explicit width; spare viewport space stays blank.
         cell.set_hexpand(false);
         cell.set_vexpand(false);
         cell.set_halign(gtk::Align::Fill);
         cell.set_valign(gtk::Align::Fill);
-        cell.set_size_request(width, 40);
+        cell.set_size_request(width, -1);
         cell.set_overflow(gtk::Overflow::Hidden);
 
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -391,7 +386,7 @@ fn rebuild_header(
         reorder_drag.connect_drag_begin(move |gesture, _start_x, _start_y| {
             let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
             if let Some(content) = content_for_drag_begin.upgrade() {
-                content.set_opacity(0.62);
+                content.add_css_class("quiet-player-column-header-dragging");
                 set_header_surface_cursor(content.upcast_ref(), Some("grabbing"));
             }
         });
@@ -412,7 +407,7 @@ fn rebuild_header(
             let Some(content) = content_for_drag_end.upgrade() else {
                 return;
             };
-            content.set_opacity(1.0);
+            content.remove_css_class("quiet-player-column-header-dragging");
             set_header_surface_cursor(content.upcast_ref(), None);
 
             let Some((start_x, start_y)) = gesture.start_point() else {
@@ -465,7 +460,6 @@ fn rebuild_header(
         // The resize grip is an overlay: it does not consume column width and
         // does not trigger the sort click attached to the header content.
         let resize_handle = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        resize_handle.set_size_request(9, -1);
         resize_handle.set_halign(gtk::Align::End);
         resize_handle.set_valign(gtk::Align::Fill);
         resize_handle.set_can_target(true);
@@ -482,9 +476,6 @@ fn rebuild_header(
         // Equal side margins center the line inside the grip without changing column width.
         if index < last_column_index {
             let separator = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            separator.set_size_request(1, 20);
-            separator.set_margin_start(4);
-            separator.set_margin_end(4);
             separator.set_valign(gtk::Align::Center);
             separator.set_can_target(false);
             separator.add_css_class("quiet-player-column-separator");

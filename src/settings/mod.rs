@@ -144,7 +144,7 @@ impl SettingsWindow {
         wheel_scroll_spin.set_numeric(true);
         wheel_scroll_spin.set_digits(0);
         wheel_scroll_spin.set_snap_to_ticks(true);
-        wheel_scroll_spin.set_size_request(76, -1);
+        wheel_scroll_spin.add_css_class("quiet-player-wheel-scroll-spin");
         wheel_scroll_spin.set_valign(gtk::Align::Center);
         wheel_scroll_spin.set_value(wheel_scroll_rows.clamp(1, 10) as f64);
         wheel_scroll_spin.connect_value_changed(move |spin| {
@@ -213,7 +213,7 @@ impl SettingsWindow {
         balance_scale.set_draw_value(true);
         balance_scale.set_digits(0);
         balance_scale.set_hexpand(true);
-        balance_scale.set_size_request(260, -1);
+        balance_scale.add_css_class("quiet-player-balance-scale");
         balance_scale.set_valign(gtk::Align::Center);
         balance_scale.set_value(balance_percent.clamp(-100, 100) as f64);
         balance_scale.connect_value_changed(move |scale| {
@@ -281,20 +281,14 @@ impl SettingsWindow {
         search_revealer.set_transition_duration(150);
         search_revealer.set_reveal_child(false);
         let search_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        search_box.set_margin_start(12);
-        search_box.set_margin_end(12);
-        search_box.set_margin_top(10);
-        search_box.set_margin_bottom(8);
+        search_box.add_css_class("quiet-player-settings-search-box");
         search_box.append(&search_entry);
         search_revealer.set_child(Some(&search_box));
 
         let navigation_list = gtk::ListBox::new();
         navigation_list.set_selection_mode(gtk::SelectionMode::Single);
         navigation_list.add_css_class("navigation-sidebar");
-        navigation_list.set_margin_start(8);
-        navigation_list.set_margin_end(8);
-        navigation_list.set_margin_top(8);
-        navigation_list.set_margin_bottom(8);
+        navigation_list.add_css_class("quiet-player-settings-navigation-list");
 
         let sections = [
             ("general", "Загальне", "preferences-system-symbolic"),
@@ -305,11 +299,8 @@ impl SettingsWindow {
         let mut navigation_rows = Vec::with_capacity(sections.len());
         for (page_name, title, icon_name) in sections {
             let row = gtk::ListBoxRow::new();
-            let row_content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            row_content.set_margin_start(10);
-            row_content.set_margin_end(10);
-            row_content.set_margin_top(7);
-            row_content.set_margin_bottom(7);
+            let row_content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            row_content.add_css_class("quiet-player-settings-navigation-row-content");
 
             let icon = gtk::Image::from_icon_name(icon_name);
             icon.set_pixel_size(20);

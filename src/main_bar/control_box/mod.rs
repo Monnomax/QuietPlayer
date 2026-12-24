@@ -56,7 +56,7 @@ impl ControlBox {
         on_stop: Rc<dyn Fn()>,
     ) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        root.set_size_request(300, 60);
+        root.add_css_class("quiet-player-control-box");
         root.set_hexpand(false);
         root.set_vexpand(false);
         root.set_homogeneous(false);

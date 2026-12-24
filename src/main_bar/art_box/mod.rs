@@ -17,14 +17,13 @@ pub struct ArtBox {
 impl ArtBox {
     pub fn new() -> Self {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        root.set_size_request(50, 50);
         root.set_hexpand(false);
         root.set_vexpand(false);
         root.set_overflow(gtk::Overflow::Hidden);
         root.add_css_class("quiet-player-art-box");
 
         let picture = gtk::Picture::new();
-        picture.set_size_request(50, 50);
+        picture.add_css_class("quiet-player-artwork-image");
         picture.set_hexpand(false);
         picture.set_vexpand(false);
         picture.set_can_shrink(true);
