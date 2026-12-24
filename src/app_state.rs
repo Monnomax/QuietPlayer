@@ -29,6 +29,7 @@ pub struct AppState {
     pub replay_gain_prevent_clipping: bool,
     pub balance_percent: i32,
     pub mono_enabled: bool,
+    pub wheel_scroll_rows: u32,
     pub fade_pause_resume_enabled: bool,
     pub fade_seek_enabled: bool,
     pub sort_criteria: SortState,
@@ -69,6 +70,7 @@ impl Default for AppState {
             replay_gain_prevent_clipping: true,
             balance_percent: 0,
             mono_enabled: false,
+            wheel_scroll_rows: crate::list_scrolling::DEFAULT_WHEEL_SCROLL_ROWS,
             fade_pause_resume_enabled: true,
             fade_seek_enabled: true,
             sort_criteria: Vec::new(),
@@ -156,6 +158,9 @@ impl AppState {
                 .unwrap_or(true),
             balance_percent: parse_balance_percent(values.get("balance_percent").copied()),
             mono_enabled: values.get("mono_enabled").copied() == Some("true"),
+            wheel_scroll_rows: crate::list_scrolling::parse_wheel_scroll_rows(
+                values.get("wheel_scroll_rows").copied(),
+            ),
             fade_pause_resume_enabled: values
                 .get("fade_pause_resume_enabled")
                 .map(|value| *value == "true")
@@ -303,8 +308,10 @@ impl AppState {
             .collect::<Vec<_>>()
             .join(",");
         let replay_gain_mode = self.replay_gain_mode.as_key();
+        let wheel_scroll_rows =
+            crate::list_scrolling::clamp_wheel_scroll_rows(self.wheel_scroll_rows);
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nreplay_gain_mode={replay_gain_mode}\nreplay_gain_prevent_clipping={}\nbalance_percent={}\nmono_enabled={}\nfade_pause_resume_enabled={}\nfade_seek_enabled={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\nsidebar_special_selection={sidebar_special_selection}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nreplay_gain_mode={replay_gain_mode}\nreplay_gain_prevent_clipping={}\nbalance_percent={}\nmono_enabled={}\nwheel_scroll_rows={wheel_scroll_rows}\nfade_pause_resume_enabled={}\nfade_seek_enabled={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\nsidebar_special_selection={sidebar_special_selection}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,

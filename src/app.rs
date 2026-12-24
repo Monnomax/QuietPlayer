@@ -470,6 +470,7 @@ fn show_window(
         app_state.borrow().ignore_articles_in_artist_sorting;
     let initial_alphabet_search_enabled = app_state.borrow().alphabet_search_enabled;
     let initial_sidebar_visible = app_state.borrow().sidebar_visible;
+    let wheel_scroll_rows = Rc::new(Cell::new(app_state.borrow().wheel_scroll_rows));
     let app_state_for_sort = Rc::clone(&app_state);
     let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
         persist_sort_state(&app_state_for_sort, sort_state);
@@ -508,6 +509,7 @@ fn show_window(
         initial_auto_column_width,
         initial_ignore_articles_in_artist_sorting,
         on_sort_state_changed,
+        Rc::clone(&wheel_scroll_rows),
     );
     let track_list_for_search = track_list.clone();
     main_bar.connect_search_changed(move |query| {
@@ -534,6 +536,7 @@ fn show_window(
         initial_ignore_articles_in_artist_sorting,
         initial_alphabet_search_enabled,
         Arc::clone(&library_stats),
+        Rc::clone(&wheel_scroll_rows),
     );
     match initial_sidebar_view_id.as_str() {
         "builtin-best" => {
@@ -777,6 +780,22 @@ fn show_window(
         }
     });
 
+    let initial_wheel_scroll_rows = wheel_scroll_rows.get();
+    let wheel_scroll_rows_for_settings = Rc::clone(&wheel_scroll_rows);
+    let app_state_for_wheel_scroll_rows = Rc::clone(&app_state);
+    let on_wheel_scroll_rows_changed: Rc<dyn Fn(u32)> = Rc::new(move |rows| {
+        let rows = crate::list_scrolling::clamp_wheel_scroll_rows(rows);
+        wheel_scroll_rows_for_settings.set(rows);
+        let result = {
+            let mut state = app_state_for_wheel_scroll_rows.borrow_mut();
+            state.wheel_scroll_rows = rows;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти крок прокручування: {error}");
+        }
+    });
+
     let settings_window = SettingsWindow::new(
         app,
         track_list.auto_column_width_enabled(),
@@ -817,6 +836,8 @@ fn show_window(
                 );
             }
         }),
+        initial_wheel_scroll_rows,
+        Rc::clone(&on_wheel_scroll_rows_changed),
         initial_fade_pause_resume_enabled,
         Rc::clone(&on_fade_pause_resume_changed),
         initial_fade_seek_enabled,

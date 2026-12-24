@@ -107,6 +107,7 @@ impl SideBar {
         ignore_articles_in_artist_sorting: bool,
         alphabet_search_enabled: bool,
         library_stats: Arc<LibraryStatsStore>,
+        wheel_scroll_rows: Rc<Cell<u32>>,
     ) -> Self
     where
         F: Fn(SidebarSelection) + 'static,
@@ -152,6 +153,7 @@ impl SideBar {
         content.set_hexpand(true);
         content.set_halign(gtk::Align::Fill);
         scrolled.set_child(Some(&content));
+        crate::list_scrolling::install_wheel_scroll_controller(&scrolled, wheel_scroll_rows, 34.0);
         root.append(&scrolled);
 
         let side_bar = Self {

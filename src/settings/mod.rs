@@ -30,6 +30,8 @@ impl SettingsWindow {
         on_alphabet_search_changed: Rc<dyn Fn(bool)>,
         launch_fullscreen: bool,
         on_launch_fullscreen_changed: Rc<dyn Fn(bool)>,
+        wheel_scroll_rows: u32,
+        on_wheel_scroll_rows_changed: Rc<dyn Fn(u32)>,
         fade_pause_resume_enabled: bool,
         on_fade_pause_resume_changed: Rc<dyn Fn(bool)>,
         fade_seek_enabled: bool,
@@ -130,6 +132,28 @@ impl SettingsWindow {
         });
         tooltips_group.add(&tooltips_row);
         general_page.add(&tooltips_group);
+
+        let list_scroll_group = adw::PreferencesGroup::new();
+        list_scroll_group.set_title("Прокручування списків");
+        list_scroll_group.set_description(Some(
+            "Кількість рядків, на яку зміщуються TrackList і SideBar за один крок колеса миші.",
+        ));
+        let wheel_scroll_row = adw::ActionRow::new();
+        wheel_scroll_row.set_title("Рядків за крок колеса");
+        let wheel_scroll_spin = gtk::SpinButton::with_range(1.0, 10.0, 1.0);
+        wheel_scroll_spin.set_numeric(true);
+        wheel_scroll_spin.set_digits(0);
+        wheel_scroll_spin.set_snap_to_ticks(true);
+        wheel_scroll_spin.set_size_request(76, -1);
+        wheel_scroll_spin.set_valign(gtk::Align::Center);
+        wheel_scroll_spin.set_value(wheel_scroll_rows.clamp(1, 10) as f64);
+        wheel_scroll_spin.connect_value_changed(move |spin| {
+            on_wheel_scroll_rows_changed(spin.value().round() as u32);
+        });
+        wheel_scroll_row.add_suffix(&wheel_scroll_spin);
+        wheel_scroll_row.set_activatable_widget(Some(&wheel_scroll_spin));
+        list_scroll_group.add(&wheel_scroll_row);
+        general_page.add(&list_scroll_group);
 
         let library_page = build_library_page(&window);
         let templates_page =

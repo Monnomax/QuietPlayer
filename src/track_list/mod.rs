@@ -67,6 +67,7 @@ impl TrackList {
         initial_auto_column_width: bool,
         initial_ignore_articles_in_artist_sorting: bool,
         on_sort_state_changed: Rc<dyn Fn(SortState)>,
+        wheel_scroll_rows: Rc<Cell<u32>>,
     ) -> Self
     where
         F: Fn(PathBuf, ViewState) + 'static,
@@ -416,6 +417,11 @@ impl TrackList {
         scrolled.set_hadjustment(Some(&horizontal_adjustment));
         scrolled.set_child(Some(&list_view));
         let vertical_adjustment = scrolled.vadjustment();
+        crate::list_scrolling::install_wheel_scroll_controller(
+            &scrolled,
+            wheel_scroll_rows,
+            TRACK_ROW_HEIGHT as f64,
+        );
 
         let tracks_for_activation = Rc::clone(&tracks);
         let indices_for_activation = Rc::clone(&visible_track_indices);
