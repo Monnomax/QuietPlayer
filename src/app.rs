@@ -485,9 +485,16 @@ fn show_window(
     let context_for_track_activation = Rc::clone(&playback_library_context);
     // Track Info is an independent top-level application window.
     let track_info_application = app.clone();
-    let on_track_info: Rc<dyn Fn(TrackInfo)> = Rc::new(move |track| {
-        crate::track_info::present(&track_info_application, &track);
-    });
+    let on_track_info: Rc<dyn Fn(TrackInfo, crate::track_info::TrackInfoNavigator, bool, bool)> =
+        Rc::new(move |track, navigator, can_previous, can_next| {
+            crate::track_info::present(
+                &track_info_application,
+                &track,
+                navigator,
+                can_previous,
+                can_next,
+            );
+        });
     let track_list = TrackList::new(
         move |path, track_list_view_state| {
             let side_bar_state = side_bar_for_track_activation

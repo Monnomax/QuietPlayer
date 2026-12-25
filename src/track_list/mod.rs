@@ -63,7 +63,7 @@ pub struct TrackList {
 impl TrackList {
     pub fn new<F>(
         on_track_activated: F,
-        on_track_info: Rc<dyn Fn(TrackInfo)>,
+        on_track_info: Rc<dyn Fn(TrackInfo, crate::track_info::TrackInfoNavigator, bool, bool)>,
         initial_sort_state: SortState,
         initial_auto_column_width: bool,
         initial_ignore_articles_in_artist_sorting: bool,
@@ -169,7 +169,51 @@ impl TrackList {
                 if let Some(popover) = popover_for_info.upgrade() {
                     popover.popdown();
                 }
-                callback_for_info(track);
+                let visible_paths = {
+                    let current_tracks = tracks_for_info.borrow();
+                    indices_for_info
+                        .borrow()
+                        .iter()
+                        .filter_map(|index| {
+                            current_tracks.get(*index).map(|track| track.path.clone())
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let Some(initial_position) =
+                    visible_paths.iter().position(|path| path == &track.path)
+                else {
+                    return;
+                };
+                let navigation_len = visible_paths.len();
+                let paths_for_navigation = Rc::new(visible_paths);
+                let position_for_navigation = Rc::new(Cell::new(initial_position));
+                let tracks_for_navigation = Rc::clone(&tracks_for_info);
+                let navigator: crate::track_info::TrackInfoNavigator = Rc::new(move |direction| {
+                    let current_position = position_for_navigation.get();
+                    let target_position = match direction {
+                        -1 => current_position.checked_sub(1)?,
+                        1 => current_position.checked_add(1)?,
+                        _ => return None,
+                    };
+                    let target_path = paths_for_navigation.get(target_position)?;
+                    let target_track = tracks_for_navigation
+                        .borrow()
+                        .iter()
+                        .find(|candidate| candidate.path.as_path() == target_path.as_path())
+                        .cloned()?;
+                    position_for_navigation.set(target_position);
+                    Some((
+                        target_track,
+                        target_position > 0,
+                        target_position + 1 < navigation_len,
+                    ))
+                });
+                callback_for_info(
+                    track,
+                    navigator,
+                    initial_position > 0,
+                    initial_position + 1 < navigation_len,
+                );
             });
 
             let selection_for_context = selection_model_for_context.clone();

@@ -1,12 +1,23 @@
 use std::fs;
+use std::rc::Rc;
 
 use adw::gtk;
 use adw::prelude::*;
+use lofty::prelude::TaggedFileExt;
+use lofty::probe::Probe;
+use lofty::tag::Accessor;
 
-use crate::media::artwork::extract_album_art;
 use crate::media::library::TrackInfo;
 
-pub fn present(application: &adw::Application, track: &TrackInfo) {
+pub type TrackInfoNavigator = Rc<dyn Fn(i8) -> Option<(TrackInfo, bool, bool)>>;
+
+pub fn present(
+    application: &adw::Application,
+    track: &TrackInfo,
+    navigator: TrackInfoNavigator,
+    can_previous: bool,
+    can_next: bool,
+) {
     let window = adw::Window::new();
     // Associate with GtkApplication for lifecycle management only.
     // No transient parent: Track Info remains an independent top-level window.
@@ -41,65 +52,132 @@ pub fn present(application: &adw::Application, track: &TrackInfo) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("quiet-player-track-info-root");
 
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    header.set_valign(gtk::Align::Center);
-    header.add_css_class("quiet-player-track-info-header");
+    // The tab buttons live in the center of the window; GtkStack keeps the
+    // pages visually seamless without Notebook's built-in separator lines.
+    let tabs_bar = gtk::CenterBox::new();
+    tabs_bar.set_hexpand(true);
+    tabs_bar.add_css_class("quiet-player-track-info-tabs");
 
-    const ARTWORK_SIZE: i32 = 100;
-    let artwork = gtk::Picture::new();
-    artwork.set_size_request(ARTWORK_SIZE, ARTWORK_SIZE);
-    artwork.set_can_shrink(true);
-    artwork.set_content_fit(gtk::ContentFit::Cover);
-    artwork.add_css_class("quiet-player-track-info-artwork");
-    if let Some(path) = extract_album_art(&track.path) {
-        match gdk_pixbuf::Pixbuf::from_file_at_scale(&path, ARTWORK_SIZE, ARTWORK_SIZE, true) {
-            Ok(pixbuf) => {
-                // Give GtkPicture a genuinely small paintable. size_request is
-                // only a minimum; an original 424x424 image otherwise keeps
-                // contributing its full natural size to the header layout.
-                let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
-                artwork.set_paintable(Some(&texture));
-            }
-            Err(error) => {
-                eprintln!(
-                    "Quiet Player: не вдалося створити мініатюру обкладинки '{}': {error}",
-                    path.display()
-                );
-            }
+    let stack = gtk::Stack::new();
+    stack.set_hexpand(true);
+    stack.set_vexpand(true);
+    stack.add_css_class("quiet-player-track-info-stack");
+
+    let details_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    details_page.set_hexpand(true);
+    details_page.set_vexpand(true);
+    details_page.add_css_class("quiet-player-track-info-page");
+    replace_track_info_page(&details_page, build_details_page(track));
+
+    let file_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    file_page.set_hexpand(true);
+    file_page.set_vexpand(true);
+    file_page.add_css_class("quiet-player-track-info-page");
+    replace_track_info_page(&file_page, build_file_page(track));
+
+    stack.add_titled(&details_page, Some("details"), "Деталі");
+    stack.add_titled(&file_page, Some("file"), "Файл");
+
+    // Use GTK's native tab buttons instead of custom, text-only ToggleButtons.
+    let switcher = gtk::StackSwitcher::new();
+    switcher.set_stack(Some(&stack));
+    switcher.set_halign(gtk::Align::Center);
+    tabs_bar.set_center_widget(Some(&switcher));
+
+    root.append(&tabs_bar);
+    root.append(&stack);
+
+    // Bottom controls: navigation on the left, dialog actions on the right.
+    let footer = gtk::CenterBox::new();
+    footer.set_hexpand(true);
+    footer.add_css_class("quiet-player-track-info-footer");
+
+    let navigation = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    navigation.add_css_class("quiet-player-track-info-footer-navigation");
+
+    let previous_button = gtk::Button::new();
+    previous_button.add_css_class("flat");
+    previous_button.add_css_class("quiet-player-track-info-navigation-button");
+    previous_button.set_tooltip_text(Some("Попередній трек"));
+    let previous_icon_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/data/icons/hicolor/scalable/actions/go-previous-symbolic.svg"
+    );
+    let previous_image = if std::path::Path::new(previous_icon_path).is_file() {
+        gtk::Image::from_file(previous_icon_path)
+    } else {
+        gtk::Image::from_icon_name("go-previous-symbolic")
+    };
+    previous_image.set_pixel_size(18);
+    previous_button.set_child(Some(&previous_image));
+    // Track navigation will be connected when the TrackInfo window receives
+    // the current selection context.
+    previous_button.set_sensitive(can_previous);
+
+    let next_button = gtk::Button::new();
+    next_button.add_css_class("flat");
+    next_button.add_css_class("quiet-player-track-info-navigation-button");
+    next_button.set_tooltip_text(Some("Наступний трек"));
+    let next_icon_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/data/icons/hicolor/scalable/actions/go-next-symbolic.svg"
+    );
+    let next_image = if std::path::Path::new(next_icon_path).is_file() {
+        gtk::Image::from_file(next_icon_path)
+    } else {
+        gtk::Image::from_icon_name("go-next-symbolic")
+    };
+    next_image.set_pixel_size(18);
+    next_button.set_child(Some(&next_image));
+    next_button.set_sensitive(can_next);
+
+    navigation.append(&previous_button);
+    navigation.append(&next_button);
+
+    let navigator_for_previous = Rc::clone(&navigator);
+    let details_page_for_previous = details_page.clone();
+    let file_page_for_previous = file_page.clone();
+    let previous_button_for_previous = previous_button.downgrade();
+    let next_button_for_previous = next_button.downgrade();
+    previous_button.connect_clicked(move |_| {
+        let Some((target_track, can_previous, can_next)) = navigator_for_previous(-1) else {
+            return;
+        };
+        replace_track_info_page(
+            &details_page_for_previous,
+            build_details_page(&target_track),
+        );
+        replace_track_info_page(&file_page_for_previous, build_file_page(&target_track));
+        if let Some(button) = previous_button_for_previous.upgrade() {
+            button.set_sensitive(can_previous);
         }
-    }
-    header.append(&artwork);
+        if let Some(button) = next_button_for_previous.upgrade() {
+            button.set_sensitive(can_next);
+        }
+    });
 
-    let heading = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    heading.set_hexpand(true);
-    heading.set_valign(gtk::Align::Center);
+    let navigator_for_next = Rc::clone(&navigator);
+    let details_page_for_next = details_page.clone();
+    let file_page_for_next = file_page.clone();
+    let previous_button_for_next = previous_button.downgrade();
+    let next_button_for_next = next_button.downgrade();
+    next_button.connect_clicked(move |_| {
+        let Some((target_track, can_previous, can_next)) = navigator_for_next(1) else {
+            return;
+        };
+        replace_track_info_page(&details_page_for_next, build_details_page(&target_track));
+        replace_track_info_page(&file_page_for_next, build_file_page(&target_track));
+        if let Some(button) = previous_button_for_next.upgrade() {
+            button.set_sensitive(can_previous);
+        }
+        if let Some(button) = next_button_for_next.upgrade() {
+            button.set_sensitive(can_next);
+        }
+    });
 
-    let title = gtk::Label::new(Some(&track.title));
-    title.set_xalign(0.0);
-    title.set_halign(gtk::Align::Fill);
-    title.set_wrap(true);
-    title.add_css_class("quiet-player-track-info-title");
-    heading.append(&title);
+    let drag_handle = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    drag_handle.set_hexpand(true);
 
-    let artist = gtk::Label::new(Some(&track.artist));
-    artist.set_xalign(0.0);
-    artist.set_halign(gtk::Align::Fill);
-    artist.set_wrap(true);
-    artist.add_css_class("quiet-player-track-info-subtitle");
-    heading.append(&artist);
-
-    let album = gtk::Label::new(Some(&track.album));
-    album.set_xalign(0.0);
-    album.set_halign(gtk::Align::Fill);
-    album.set_wrap(true);
-    album.add_css_class("quiet-player-track-info-subtitle");
-    heading.append(&album);
-
-    header.append(&heading);
-    root.append(&header);
-
-    // Use the native GDK move request instead of manually moving the window.
-    // This is supported by both Wayland and X11 window managers.
     let move_gesture = gtk::GestureClick::new();
     move_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
     let drag_window = window.downgrade();
@@ -121,34 +199,31 @@ pub fn present(application: &adw::Application, track: &TrackInfo) {
             toplevel.begin_move(&device, gtk::gdk::BUTTON_PRIMARY as i32, x, y, timestamp);
         }
     });
-    header.add_controller(move_gesture);
+    drag_handle.add_controller(move_gesture);
 
-    // The tab buttons live in the center of the window; GtkStack keeps the
-    // pages visually seamless without Notebook's built-in separator lines.
-    let tabs_bar = gtk::CenterBox::new();
-    tabs_bar.set_hexpand(true);
-    tabs_bar.add_css_class("quiet-player-track-info-tabs");
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.add_css_class("quiet-player-track-info-footer-actions");
 
-    let stack = gtk::Stack::new();
-    stack.set_hexpand(true);
-    stack.set_vexpand(true);
-    stack.add_css_class("quiet-player-track-info-stack");
+    let cancel_button = gtk::Button::with_label("Скасувати");
+    let cancel_window = window.clone();
+    cancel_button.connect_clicked(move |_| {
+        cancel_window.close();
+    });
 
-    let details_page = build_details_page(track);
-    details_page.add_css_class("quiet-player-track-info-page");
-    let file_page = build_file_page(track);
-    file_page.add_css_class("quiet-player-track-info-page");
-    stack.add_titled(&details_page, Some("details"), "Деталі");
-    stack.add_titled(&file_page, Some("file"), "Файл");
+    let save_button = gtk::Button::with_label("Зберегти");
+    save_button.add_css_class("suggested-action");
+    save_button.set_sensitive(false);
+    save_button.set_tooltip_text(Some(
+        "Збереження стане доступним після реалізації редагування метаданих",
+    ));
 
-    // Use GTK's native tab buttons instead of custom, text-only ToggleButtons.
-    let switcher = gtk::StackSwitcher::new();
-    switcher.set_stack(Some(&stack));
-    switcher.set_halign(gtk::Align::Center);
-    tabs_bar.set_center_widget(Some(&switcher));
+    actions.append(&cancel_button);
+    actions.append(&save_button);
 
-    root.append(&tabs_bar);
-    root.append(&stack);
+    footer.set_start_widget(Some(&navigation));
+    footer.set_center_widget(Some(&drag_handle));
+    footer.set_end_widget(Some(&actions));
+    root.append(&footer);
 
     window.set_content(Some(&root));
     window.present();
@@ -197,6 +272,83 @@ fn append_field(grid: &gtk::Grid, row: &mut i32, title: &str, value: Option<&str
     *row += 1;
 }
 
+fn append_number_field(
+    grid: &gtk::Grid,
+    row: &mut i32,
+    title: &str,
+    current: Option<u32>,
+    total: Option<u32>,
+) {
+    if current.is_none() && total.is_none() {
+        return;
+    }
+
+    let label = gtk::Label::new(Some(title));
+    label.set_xalign(1.0);
+    label.set_halign(gtk::Align::Fill);
+    label.set_valign(gtk::Align::Center);
+    label.set_size_request(130, -1);
+    label.set_width_chars(17);
+    label.set_max_width_chars(17);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_tooltip_text(Some(title));
+    label.add_css_class("quiet-player-track-info-label");
+    grid.attach(&label, 0, *row, 1, 1);
+
+    let values = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    values.set_halign(gtk::Align::Start);
+    values.set_valign(gtk::Align::Center);
+
+    let current_entry = create_number_entry(current);
+    values.append(&current_entry);
+
+    let separator = gtk::Label::new(Some("/"));
+    separator.set_xalign(0.5);
+    separator.set_valign(gtk::Align::Center);
+    values.append(&separator);
+
+    let total_entry = create_number_entry(total);
+    values.append(&total_entry);
+
+    grid.attach(&values, 1, *row, 1, 1);
+    *row += 1;
+}
+
+fn create_number_entry(value: Option<u32>) -> gtk::Entry {
+    let entry = gtk::Entry::new();
+    if let Some(value) = value {
+        entry.set_text(&value.to_string());
+    }
+    entry.set_editable(false);
+    entry.set_hexpand(false);
+    entry.set_halign(gtk::Align::Start);
+    entry.set_valign(gtk::Align::Center);
+    entry.set_size_request(40, 34);
+    entry.set_width_chars(2);
+    entry.set_max_width_chars(2);
+    gtk::prelude::EntryExt::set_alignment(&entry, 0.5);
+    entry.add_css_class("quiet-player-track-info-value-entry");
+    entry.add_css_class("quiet-player-track-info-number-entry");
+    entry
+}
+
+fn read_number_totals(path: &std::path::Path) -> (Option<u32>, Option<u32>) {
+    let Ok(tagged_file) = Probe::open(path).and_then(|probe| probe.read()) else {
+        return (None, None);
+    };
+
+    let track_total = tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.track_total())
+        .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.track_total()));
+    let disc_total = tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.disk_total())
+        .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.disk_total()));
+
+    (track_total, disc_total)
+}
+
 fn append_readonly_field(grid: &gtk::Grid, row: &mut i32, title: &str, value: Option<&str>) {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return;
@@ -234,8 +386,7 @@ fn metadata_value<'a>(track: &'a TrackInfo, key: &str) -> Option<&'a str> {
 fn build_details_page(track: &TrackInfo) -> gtk::ScrolledWindow {
     let (scrolled, grid) = create_info_grid();
     let mut row = 0;
-    let track_number = track.track_number.map(|value| value.to_string());
-    let disc_number = track.disc_number.map(|value| value.to_string());
+    let (track_number_total, disc_number_total) = read_number_totals(&track.path);
 
     append_field(&grid, &mut row, "Пісня", Some(&track.title));
     append_field(&grid, &mut row, "Виконавець", Some(&track.artist));
@@ -260,8 +411,20 @@ fn build_details_page(track: &TrackInfo) -> gtk::ScrolledWindow {
         "Оригінальний рік",
         metadata_value(track, "original_year"),
     );
-    append_field(&grid, &mut row, "Номер треку", track_number.as_deref());
-    append_field(&grid, &mut row, "Номер диска", disc_number.as_deref());
+    append_number_field(
+        &grid,
+        &mut row,
+        "Номер треку",
+        track.track_number,
+        track_number_total,
+    );
+    append_number_field(
+        &grid,
+        &mut row,
+        "Номер диска",
+        track.disc_number,
+        disc_number_total,
+    );
     append_field(&grid, &mut row, "BPM", metadata_value(track, "bpm"));
     append_field(
         &grid,
@@ -378,6 +541,14 @@ fn build_file_page(track: &TrackInfo) -> gtk::ScrolledWindow {
     );
 
     scrolled
+}
+
+fn replace_track_info_page(container: &gtk::Box, content: gtk::ScrolledWindow) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+    content.add_css_class("quiet-player-track-info-page");
+    container.append(&content);
 }
 
 fn format_size(bytes: u64) -> String {

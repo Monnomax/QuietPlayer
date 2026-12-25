@@ -1119,12 +1119,19 @@ label.quiet-player-track-info-label {
 
 entry.quiet-player-track-info-value-entry {
     min-width: 0;
-    min-height: 36px;
+    min-height: 34px;
     padding: 0 10px;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: 10px;
     background-image: none;
     box-shadow: none;
+}
+
+entry.quiet-player-track-info-number-entry {
+    min-width: 40px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 10px;
 }
 
 window.dark entry.quiet-player-track-info-value-entry {
@@ -1135,4 +1142,32 @@ window.dark entry.quiet-player-track-info-value-entry {
 window.light entry.quiet-player-track-info-value-entry {
     background-color: #eeeeee;
     color: #252529;
+}
+
+/* ---------------- Track Info: bottom navigation and dialog actions ---------------- */
+
+window.dark .quiet-player-track-info-footer {
+    background-color: #1a1a1a;
+}
+
+window.light .quiet-player-track-info-footer {
+    background-color: #f5f5f6;
+}
+
+.quiet-player-track-info-footer {
+    min-height: 56px;
+    padding: 8px 16px;
+    border: none;
+    box-shadow: none;
+}
+
+.quiet-player-track-info-footer-navigation,
+.quiet-player-track-info-footer-actions {
+    border-spacing: 8px;
+}
+
+button.quiet-player-track-info-navigation-button {
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
 }
