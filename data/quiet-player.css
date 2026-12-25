@@ -1244,6 +1244,19 @@ window.light stackswitcher.quiet-player-track-info-switcher button:checked:hover
 .quiet-player-track-info-cover-image {
     min-width: 0;
     min-height: 0;
+    border-radius: 20px;
+    overflow: hidden;
+}
+
+.quiet-player-track-info-cover-menu {
+    min-width: 160px;
+    padding: 4px;
+}
+
+button.quiet-player-track-info-cover-menu-item {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 6px;
 }
 
 .quiet-player-track-info-cover-placeholder {
@@ -1266,12 +1279,52 @@ textview.quiet-player-track-info-lyrics-text {
     font-size: 14px;
     border: none;
     border-radius: 10px;
-    background-color: #282828;
     background-image: none;
     box-shadow: none;
 }
 
-label.quiet-player-track-info-lyrics-placeholder {
+window.dark textview.quiet-player-track-info-lyrics-text {
+    color: #e0e0e0;
+    background-color: #282828;
+}
+
+window.light textview.quiet-player-track-info-lyrics-text {
+    color: #252529;
+    background-color: #eeeeee;
+}
+
+window.dark label.quiet-player-track-info-lyrics-placeholder {
     color: #969696;
     font-size: 13px;
+}
+
+window.light label.quiet-player-track-info-lyrics-placeholder {
+    color: #606068;
+    font-size: 13px;
+}
+
+
+/* Track Info: cover frame and popup menu typography */
+frame.quiet-player-track-info-cover-frame {
+    border: none;
+    border-radius: 10px;
+    padding: 0;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+box.quiet-player-track-info-cover-menu-content {
+    min-width: 180px;
+    padding: 4px;
+}
+
+button.quiet-player-track-info-cover-menu-item {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-weight: 400;
+}
+
+button.quiet-player-track-info-cover-menu-item label {
+    font-weight: 400;
 }
