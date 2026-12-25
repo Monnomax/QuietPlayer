@@ -322,18 +322,6 @@ fn build_details_page(track: &TrackInfo) -> gtk::ScrolledWindow {
         "ReplayGain (альбом)",
         metadata_value(track, "replaygain_album"),
     );
-    append_field(
-        &grid,
-        &mut row,
-        "Текст пісні",
-        metadata_value(track, "lyrics"),
-    );
-    append_field(
-        &grid,
-        &mut row,
-        "Обкладинка",
-        metadata_value(track, "cover_art"),
-    );
 
     scrolled
 }
@@ -376,6 +364,18 @@ fn build_file_page(track: &TrackInfo) -> gtk::ScrolledWindow {
         metadata_value(track, "bit_depth"),
     );
     append_readonly_field(&grid, &mut row, "Канали", metadata_value(track, "channels"));
+    append_readonly_field(
+        &grid,
+        &mut row,
+        "Текст пісні",
+        metadata_value(track, "lyrics"),
+    );
+    append_readonly_field(
+        &grid,
+        &mut row,
+        "Обкладинка",
+        metadata_value(track, "cover_art"),
+    );
 
     scrolled
 }
