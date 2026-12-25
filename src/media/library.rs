@@ -446,7 +446,7 @@ fn is_supported_audio_file(path: &Path) -> bool {
     )
 }
 
-fn read_track_info(path: PathBuf) -> TrackInfo {
+pub(crate) fn read_track_info(path: PathBuf) -> TrackInfo {
     let fallback_title = path
         .file_stem()
         .map(|value| value.to_string_lossy().into_owned())

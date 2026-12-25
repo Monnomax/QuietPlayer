@@ -63,7 +63,16 @@ pub struct TrackList {
 impl TrackList {
     pub fn new<F>(
         on_track_activated: F,
-        on_track_info: Rc<dyn Fn(TrackInfo, crate::track_info::TrackInfoNavigator, bool, bool)>,
+        on_track_info: Rc<
+            dyn Fn(
+                TrackInfo,
+                crate::track_info::TrackInfoNavigator,
+                crate::track_info::TrackInfoUpdateCallback,
+                bool,
+                bool,
+            ),
+        >,
+        on_tracks_updated: Rc<dyn Fn(Vec<TrackInfo>)>,
         initial_sort_state: SortState,
         initial_auto_column_width: bool,
         initial_ignore_articles_in_artist_sorting: bool,
@@ -82,6 +91,9 @@ impl TrackList {
 
         let on_track_activated: Rc<dyn Fn(PathBuf, ViewState)> = Rc::new(on_track_activated);
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
+        let track_info_update_slot = Rc::new(RefCell::new(
+            None::<crate::track_info::TrackInfoUpdateCallback>,
+        ));
         let search_query = Rc::new(RefCell::new(String::new()));
         let library_filter = Rc::new(RefCell::new(SidebarSelection::All));
         let scanning = Rc::new(Cell::new(false));
@@ -110,6 +122,7 @@ impl TrackList {
         let tracks_for_context = Rc::clone(&tracks);
         let indices_for_context = Rc::clone(&visible_track_indices);
         let on_track_info_for_context = Rc::clone(&on_track_info);
+        let track_info_update_slot_for_context = Rc::clone(&track_info_update_slot);
         let factory = gtk::SignalListItemFactory::new();
         let auto_width_for_factory = Rc::clone(&auto_column_width_enabled);
 
@@ -153,6 +166,7 @@ impl TrackList {
             let tracks_for_info = Rc::clone(&tracks_for_context);
             let indices_for_info = Rc::clone(&indices_for_context);
             let callback_for_info = Rc::clone(&on_track_info_for_context);
+            let update_slot_for_info = Rc::clone(&track_info_update_slot_for_context);
             let popover_for_info = popover.downgrade();
             info_button.connect_clicked(move |_| {
                 let Some(item) = item_for_info.upgrade() else {
@@ -208,9 +222,13 @@ impl TrackList {
                         target_position + 1 < navigation_len,
                     ))
                 });
+                let Some(on_track_updated) = update_slot_for_info.borrow().clone() else {
+                    return;
+                };
                 callback_for_info(
                     track,
                     navigator,
+                    on_track_updated,
                     initial_position > 0,
                     initial_position + 1 < navigation_len,
                 );
@@ -603,6 +621,78 @@ impl TrackList {
         body.add_overlay(&empty_hint);
 
         root.append(&body);
+
+        // Track Info writes tags to disk. Re-read the file and update the
+        // shared TrackList model, visible rows, sorting, filters and SideBar.
+        let tracks_for_info_update = Rc::clone(&tracks);
+        let sort_for_info_update = Rc::clone(&sort_state);
+        let ignore_articles_for_info_update = Rc::clone(&ignore_articles_in_artist_sorting);
+        let revision_for_info_update = Rc::clone(&order_revision);
+        let string_list_for_info_update = string_list.clone();
+        let indices_for_info_update = Rc::clone(&visible_track_indices);
+        let query_for_info_update = Rc::clone(&search_query);
+        let filter_for_info_update = Rc::clone(&library_filter);
+        let row_filler_for_info_update = row_filler.clone();
+        let empty_hint_for_info_update = empty_hint.clone();
+        let scanning_for_info_update = Rc::clone(&scanning);
+        let on_tracks_updated_for_info = Rc::clone(&on_tracks_updated);
+        let on_track_updated: crate::track_info::TrackInfoUpdateCallback = Rc::new(move |path| {
+            let updated_track = crate::media::library::read_track_info(path);
+            let mut current_tracks = tracks_for_info_update.borrow_mut();
+            let Some(existing) = current_tracks
+                .iter_mut()
+                .find(|candidate| candidate.path == updated_track.path)
+            else {
+                return;
+            };
+            *existing = updated_track;
+
+            let sort_criteria = sort_for_info_update.borrow().clone();
+            if !sort_criteria.is_empty() {
+                current_tracks.sort_by(|left, right| {
+                    columns::compare_tracks_for_sort_criteria_with_options(
+                        left,
+                        right,
+                        &sort_criteria,
+                        ignore_articles_for_info_update.get(),
+                    )
+                });
+            }
+            let tracks_snapshot = current_tracks.clone();
+            drop(current_tracks);
+
+            revision_for_info_update.set(revision_for_info_update.get().wrapping_add(1));
+            let query = query_for_info_update.borrow().clone();
+            let filter = filter_for_info_update.borrow().clone();
+            let visible_count = render_track_rows(
+                &string_list_for_info_update,
+                &indices_for_info_update,
+                &tracks_snapshot,
+                &query,
+                &filter,
+            );
+            update_row_filler(&row_filler_for_info_update, visible_count);
+
+            if !scanning_for_info_update.get() {
+                if tracks_snapshot.is_empty() {
+                    empty_hint_for_info_update.set_text("У доданих теках не знайдено аудіофайлів");
+                    empty_hint_for_info_update.set_visible(true);
+                } else if visible_count == 0 {
+                    if !matches!(filter, SidebarSelection::All) {
+                        empty_hint_for_info_update
+                            .set_text("У вибраному розділі нічого не знайдено");
+                    } else {
+                        empty_hint_for_info_update.set_text("За запитом нічого не знайдено");
+                    }
+                    empty_hint_for_info_update.set_visible(true);
+                } else {
+                    empty_hint_for_info_update.set_visible(false);
+                }
+            }
+
+            on_tracks_updated_for_info(tracks_snapshot);
+        });
+        *track_info_update_slot.borrow_mut() = Some(on_track_updated);
 
         Self {
             root,

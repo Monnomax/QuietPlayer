@@ -16,11 +16,29 @@ use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag};
 
 pub type TrackInfoNavigator = Rc<dyn Fn(i8) -> Option<(TrackInfo, bool, bool)>>;
+pub type TrackInfoUpdateCallback = Rc<dyn Fn(PathBuf)>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TrackDetailsEditValues {
+    title: String,
+    artist: String,
+    album: String,
+    album_artist: String,
+    composer: String,
+    genre: String,
+    year: String,
+    track_number: String,
+    track_total: String,
+    disc_number: String,
+    disc_total: String,
+    comment: String,
+}
 
 pub fn present(
     application: &adw::Application,
     track: &TrackInfo,
     navigator: TrackInfoNavigator,
+    on_track_updated: TrackInfoUpdateCallback,
     can_previous: bool,
     can_next: bool,
 ) {
@@ -89,7 +107,22 @@ pub fn present(
     cover_page.add_css_class("quiet-player-track-info-page");
     replace_track_info_box(&cover_page, build_cover_page_content(track));
     let current_track_path = Rc::new(RefCell::new(track.path.clone()));
-    install_cover_context_menu(&window, &cover_page, Rc::clone(&current_track_path));
+    let lyrics_edit_state = Rc::new(RefCell::new(None::<(PathBuf, String)>));
+    let details_edit_state = Rc::new(RefCell::new(None::<(PathBuf, TrackDetailsEditValues)>));
+    let lyrics_save_button_slot = Rc::new(RefCell::new(None::<gtk::Button>));
+    install_details_editor_tracking(
+        &details_page,
+        Rc::clone(&current_track_path),
+        Rc::clone(&lyrics_edit_state),
+        Rc::clone(&details_edit_state),
+        Rc::clone(&lyrics_save_button_slot),
+    );
+    install_cover_context_menu(
+        &window,
+        &cover_page,
+        Rc::clone(&current_track_path),
+        Rc::clone(&on_track_updated),
+    );
 
     // Lyrics is the third tab: Details, Cover, Lyrics, File.
     let lyrics_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -97,7 +130,22 @@ pub fn present(
     lyrics_page.set_vexpand(true);
     lyrics_page.add_css_class("quiet-player-track-info-page");
     replace_track_info_box(&lyrics_page, build_lyrics_page_content(track));
-    install_lyrics_context_menu(&window, &lyrics_page, Rc::clone(&current_track_path));
+    install_lyrics_editor_tracking(
+        &lyrics_page,
+        Rc::clone(&current_track_path),
+        Rc::clone(&lyrics_edit_state),
+        Rc::clone(&details_edit_state),
+        Rc::clone(&lyrics_save_button_slot),
+    );
+    install_lyrics_context_menu(
+        &window,
+        &lyrics_page,
+        Rc::clone(&current_track_path),
+        Rc::clone(&lyrics_edit_state),
+        Rc::clone(&details_edit_state),
+        Rc::clone(&lyrics_save_button_slot),
+        Rc::clone(&on_track_updated),
+    );
 
     let file_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     file_page.set_hexpand(true);
@@ -174,10 +222,26 @@ pub fn present(
     let cover_page_for_previous = cover_page.clone();
     let current_track_path_for_previous = Rc::clone(&current_track_path);
     let lyrics_page_for_previous = lyrics_page.clone();
+    let lyrics_edit_state_for_previous = Rc::clone(&lyrics_edit_state);
+    let details_edit_state_for_previous = Rc::clone(&details_edit_state);
+    let lyrics_save_button_slot_for_previous = Rc::clone(&lyrics_save_button_slot);
+    let on_track_updated_for_previous = Rc::clone(&on_track_updated);
+    let window_for_previous = window.downgrade();
     let file_page_for_previous = file_page.clone();
     let previous_button_for_previous = previous_button.downgrade();
     let next_button_for_previous = next_button.downgrade();
     previous_button.connect_clicked(move |_| {
+        if let Err(error) = save_pending_track_changes(
+            &lyrics_edit_state_for_previous,
+            &details_edit_state_for_previous,
+            &lyrics_save_button_slot_for_previous,
+            &on_track_updated_for_previous,
+        ) {
+            if let Some(window) = window_for_previous.upgrade() {
+                show_cover_error(&window, &error);
+            }
+            return;
+        }
         let Some((target_track, can_previous, can_next)) = navigator_for_previous(-1) else {
             return;
         };
@@ -186,6 +250,13 @@ pub fn present(
             &details_page_for_previous,
             build_details_page(&target_track),
         );
+        install_details_editor_tracking(
+            &details_page_for_previous,
+            Rc::clone(&current_track_path_for_previous),
+            Rc::clone(&lyrics_edit_state_for_previous),
+            Rc::clone(&details_edit_state_for_previous),
+            Rc::clone(&lyrics_save_button_slot_for_previous),
+        );
         replace_track_info_box(
             &cover_page_for_previous,
             build_cover_page_content(&target_track),
@@ -193,6 +264,13 @@ pub fn present(
         replace_track_info_box(
             &lyrics_page_for_previous,
             build_lyrics_page_content(&target_track),
+        );
+        install_lyrics_editor_tracking(
+            &lyrics_page_for_previous,
+            Rc::clone(&current_track_path_for_previous),
+            Rc::clone(&lyrics_edit_state_for_previous),
+            Rc::clone(&details_edit_state_for_previous),
+            Rc::clone(&lyrics_save_button_slot_for_previous),
         );
         replace_track_info_page(&file_page_for_previous, build_file_page(&target_track));
         if let Some(button) = previous_button_for_previous.upgrade() {
@@ -208,15 +286,38 @@ pub fn present(
     let cover_page_for_next = cover_page.clone();
     let current_track_path_for_next = Rc::clone(&current_track_path);
     let lyrics_page_for_next = lyrics_page.clone();
+    let lyrics_edit_state_for_next = Rc::clone(&lyrics_edit_state);
+    let details_edit_state_for_next = Rc::clone(&details_edit_state);
+    let lyrics_save_button_slot_for_next = Rc::clone(&lyrics_save_button_slot);
+    let on_track_updated_for_next = Rc::clone(&on_track_updated);
+    let window_for_next = window.downgrade();
     let file_page_for_next = file_page.clone();
     let previous_button_for_next = previous_button.downgrade();
     let next_button_for_next = next_button.downgrade();
     next_button.connect_clicked(move |_| {
+        if let Err(error) = save_pending_track_changes(
+            &lyrics_edit_state_for_next,
+            &details_edit_state_for_next,
+            &lyrics_save_button_slot_for_next,
+            &on_track_updated_for_next,
+        ) {
+            if let Some(window) = window_for_next.upgrade() {
+                show_cover_error(&window, &error);
+            }
+            return;
+        }
         let Some((target_track, can_previous, can_next)) = navigator_for_next(1) else {
             return;
         };
         *current_track_path_for_next.borrow_mut() = target_track.path.clone();
         replace_track_info_page(&details_page_for_next, build_details_page(&target_track));
+        install_details_editor_tracking(
+            &details_page_for_next,
+            Rc::clone(&current_track_path_for_next),
+            Rc::clone(&lyrics_edit_state_for_next),
+            Rc::clone(&details_edit_state_for_next),
+            Rc::clone(&lyrics_save_button_slot_for_next),
+        );
         replace_track_info_box(
             &cover_page_for_next,
             build_cover_page_content(&target_track),
@@ -224,6 +325,13 @@ pub fn present(
         replace_track_info_box(
             &lyrics_page_for_next,
             build_lyrics_page_content(&target_track),
+        );
+        install_lyrics_editor_tracking(
+            &lyrics_page_for_next,
+            Rc::clone(&current_track_path_for_next),
+            Rc::clone(&lyrics_edit_state_for_next),
+            Rc::clone(&details_edit_state_for_next),
+            Rc::clone(&lyrics_save_button_slot_for_next),
         );
         replace_track_info_page(&file_page_for_next, build_file_page(&target_track));
         if let Some(button) = previous_button_for_next.upgrade() {
@@ -246,9 +354,26 @@ pub fn present(
     let save_button = gtk::Button::with_label("Зберегти");
     save_button.add_css_class("suggested-action");
     save_button.set_sensitive(false);
-    save_button.set_tooltip_text(Some(
-        "Збереження стане доступним після реалізації редагування метаданих",
-    ));
+    save_button.set_tooltip_text(Some("Зберегти зміни у вкладках «Деталі» та «Текст»"));
+    *lyrics_save_button_slot.borrow_mut() = Some(save_button.clone());
+
+    let lyrics_edit_state_for_save = Rc::clone(&lyrics_edit_state);
+    let details_edit_state_for_save = Rc::clone(&details_edit_state);
+    let lyrics_save_button_slot_for_save = Rc::clone(&lyrics_save_button_slot);
+    let on_track_updated_for_save = Rc::clone(&on_track_updated);
+    let window_for_save = window.downgrade();
+    save_button.connect_clicked(move |_| {
+        if let Err(error) = save_pending_track_changes(
+            &lyrics_edit_state_for_save,
+            &details_edit_state_for_save,
+            &lyrics_save_button_slot_for_save,
+            &on_track_updated_for_save,
+        ) {
+            if let Some(window) = window_for_save.upgrade() {
+                show_cover_error(&window, &error);
+            }
+        }
+    });
 
     actions.append(&cancel_button);
     actions.append(&save_button);
@@ -465,7 +590,13 @@ fn create_info_grid() -> (gtk::ScrolledWindow, gtk::Grid) {
     (scrolled, grid)
 }
 
-fn append_field(grid: &gtk::Grid, row: &mut i32, title: &str, value: Option<&str>) {
+fn append_field(
+    grid: &gtk::Grid,
+    row: &mut i32,
+    title: &str,
+    value: Option<&str>,
+    field_class: &str,
+) {
     let value = value.unwrap_or_default().trim();
 
     let label = gtk::Label::new(Some(title));
@@ -482,10 +613,11 @@ fn append_field(grid: &gtk::Grid, row: &mut i32, title: &str, value: Option<&str
 
     let value_entry = gtk::Entry::new();
     value_entry.set_text(value);
-    value_entry.set_editable(false);
+    value_entry.set_editable(true);
     value_entry.set_hexpand(true);
     value_entry.set_valign(gtk::Align::Center);
     value_entry.add_css_class("quiet-player-track-info-value-entry");
+    value_entry.add_css_class(field_class);
     grid.attach(&value_entry, 1, *row, 1, 1);
 
     *row += 1;
@@ -495,6 +627,7 @@ fn append_number_field(
     grid: &gtk::Grid,
     row: &mut i32,
     title: &str,
+    field_prefix: &str,
     current: Option<u32>,
     total: Option<u32>,
 ) {
@@ -515,6 +648,9 @@ fn append_number_field(
     values.set_valign(gtk::Align::Center);
 
     let current_entry = create_number_entry(current);
+    current_entry.add_css_class(&format!(
+        "quiet-player-track-info-details-{field_prefix}-current"
+    ));
     values.append(&current_entry);
 
     let separator = gtk::Label::new(Some("/"));
@@ -523,6 +659,9 @@ fn append_number_field(
     values.append(&separator);
 
     let total_entry = create_number_entry(total);
+    total_entry.add_css_class(&format!(
+        "quiet-player-track-info-details-{field_prefix}-total"
+    ));
     values.append(&total_entry);
 
     grid.attach(&values, 1, *row, 1, 1);
@@ -534,7 +673,7 @@ fn create_number_entry(value: Option<u32>) -> gtk::Entry {
     if let Some(value) = value {
         entry.set_text(&value.to_string());
     }
-    entry.set_editable(false);
+    entry.set_editable(true);
     entry.set_hexpand(false);
     entry.set_halign(gtk::Align::Start);
     entry.set_valign(gtk::Align::Center);
@@ -598,32 +737,185 @@ fn metadata_value<'a>(track: &'a TrackInfo, key: &str) -> Option<&'a str> {
     track.metadata.get(key).map(String::as_str)
 }
 
+fn find_details_entry(widget: &gtk::Widget, field_class: &str) -> Option<gtk::Entry> {
+    if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+        if entry.has_css_class(field_class) {
+            return Some(entry.clone());
+        }
+    }
+
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(entry) = find_details_entry(&current, field_class) {
+            return Some(entry);
+        }
+        child = current.next_sibling();
+    }
+    None
+}
+
+fn read_details_entry(details_page: &gtk::Box, field_class: &str) -> Option<String> {
+    let page_widget: gtk::Widget = details_page.clone().upcast();
+    find_details_entry(&page_widget, field_class).map(|entry| entry.text().to_string())
+}
+
+fn collect_details_edit_values(details_page: &gtk::Box) -> Option<TrackDetailsEditValues> {
+    Some(TrackDetailsEditValues {
+        title: read_details_entry(details_page, "quiet-player-track-info-details-title")?,
+        artist: read_details_entry(details_page, "quiet-player-track-info-details-artist")?,
+        album: read_details_entry(details_page, "quiet-player-track-info-details-album")?,
+        album_artist: read_details_entry(
+            details_page,
+            "quiet-player-track-info-details-album-artist",
+        )?,
+        composer: read_details_entry(details_page, "quiet-player-track-info-details-composer")?,
+        genre: read_details_entry(details_page, "quiet-player-track-info-details-genre")?,
+        year: read_details_entry(details_page, "quiet-player-track-info-details-year")?,
+        track_number: read_details_entry(
+            details_page,
+            "quiet-player-track-info-details-track-number-current",
+        )?,
+        track_total: read_details_entry(
+            details_page,
+            "quiet-player-track-info-details-track-number-total",
+        )?,
+        disc_number: read_details_entry(
+            details_page,
+            "quiet-player-track-info-details-disc-number-current",
+        )?,
+        disc_total: read_details_entry(
+            details_page,
+            "quiet-player-track-info-details-disc-number-total",
+        )?,
+        comment: read_details_entry(details_page, "quiet-player-track-info-details-comment")?,
+    })
+}
+
+fn update_track_info_save_button(
+    lyrics_edit_state: &Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: &Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    save_button_slot: &Rc<RefCell<Option<gtk::Button>>>,
+) {
+    let has_pending_changes =
+        lyrics_edit_state.borrow().is_some() || details_edit_state.borrow().is_some();
+    if let Some(button) = save_button_slot.borrow().as_ref() {
+        button.set_sensitive(has_pending_changes);
+    }
+}
+
+fn install_details_editor_tracking(
+    details_page: &gtk::Box,
+    current_track_path: Rc<RefCell<PathBuf>>,
+    lyrics_edit_state: Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    save_button_slot: Rc<RefCell<Option<gtk::Button>>>,
+) {
+    *details_edit_state.borrow_mut() = None;
+    update_track_info_save_button(&lyrics_edit_state, &details_edit_state, &save_button_slot);
+
+    let field_classes = [
+        "quiet-player-track-info-details-title",
+        "quiet-player-track-info-details-artist",
+        "quiet-player-track-info-details-album",
+        "quiet-player-track-info-details-album-artist",
+        "quiet-player-track-info-details-composer",
+        "quiet-player-track-info-details-genre",
+        "quiet-player-track-info-details-year",
+        "quiet-player-track-info-details-track-number-current",
+        "quiet-player-track-info-details-track-number-total",
+        "quiet-player-track-info-details-disc-number-current",
+        "quiet-player-track-info-details-disc-number-total",
+        "quiet-player-track-info-details-comment",
+    ];
+
+    let page_widget: gtk::Widget = details_page.clone().upcast();
+    let audio_path = current_track_path.borrow().clone();
+
+    for field_class in field_classes {
+        let Some(entry) = find_details_entry(&page_widget, field_class) else {
+            return;
+        };
+        let details_page_weak = details_page.downgrade();
+        let audio_path = audio_path.clone();
+        let lyrics_edit_state = Rc::clone(&lyrics_edit_state);
+        let details_edit_state = Rc::clone(&details_edit_state);
+        let save_button_slot = Rc::clone(&save_button_slot);
+
+        entry.connect_changed(move |_| {
+            let Some(details_page) = details_page_weak.upgrade() else {
+                return;
+            };
+            if let Some(values) = collect_details_edit_values(&details_page) {
+                *details_edit_state.borrow_mut() = Some((audio_path.clone(), values));
+                update_track_info_save_button(
+                    &lyrics_edit_state,
+                    &details_edit_state,
+                    &save_button_slot,
+                );
+            }
+        });
+    }
+}
+
 fn build_details_page(track: &TrackInfo) -> gtk::ScrolledWindow {
     let (scrolled, grid) = create_info_grid();
     let mut row = 0;
     let (track_number_total, disc_number_total) = read_number_totals(&track.path);
 
-    append_field(&grid, &mut row, "Пісня", Some(&track.title));
-    append_field(&grid, &mut row, "Виконавець", Some(&track.artist));
-    append_field(&grid, &mut row, "Альбом", Some(&track.album));
+    append_field(
+        &grid,
+        &mut row,
+        "Пісня",
+        Some(&track.title),
+        "quiet-player-track-info-details-title",
+    );
+    append_field(
+        &grid,
+        &mut row,
+        "Виконавець",
+        Some(&track.artist),
+        "quiet-player-track-info-details-artist",
+    );
+    append_field(
+        &grid,
+        &mut row,
+        "Альбом",
+        Some(&track.album),
+        "quiet-player-track-info-details-album",
+    );
     append_field(
         &grid,
         &mut row,
         "Виконавець альбому",
         metadata_value(track, "album_artist"),
+        "quiet-player-track-info-details-album-artist",
     );
     append_field(
         &grid,
         &mut row,
         "Композитор",
         metadata_value(track, "composer"),
+        "quiet-player-track-info-details-composer",
     );
-    append_field(&grid, &mut row, "Жанр", metadata_value(track, "genre"));
-    append_field(&grid, &mut row, "Рік", metadata_value(track, "year_date"));
+    append_field(
+        &grid,
+        &mut row,
+        "Жанр",
+        metadata_value(track, "genre"),
+        "quiet-player-track-info-details-genre",
+    );
+    append_field(
+        &grid,
+        &mut row,
+        "Рік",
+        metadata_value(track, "year_date"),
+        "quiet-player-track-info-details-year",
+    );
     append_number_field(
         &grid,
         &mut row,
         "Номер треку",
+        "track-number",
         track.track_number,
         track_number_total,
     );
@@ -631,6 +923,7 @@ fn build_details_page(track: &TrackInfo) -> gtk::ScrolledWindow {
         &grid,
         &mut row,
         "Номер диску",
+        "disc-number",
         track.disc_number,
         disc_number_total,
     );
@@ -639,6 +932,7 @@ fn build_details_page(track: &TrackInfo) -> gtk::ScrolledWindow {
         &mut row,
         "Коментар",
         metadata_value(track, "comment"),
+        "quiet-player-track-info-details-comment",
     );
 
     scrolled
@@ -939,6 +1233,7 @@ fn open_cover_image_dialog(
     window: &adw::Window,
     cover_page: &gtk::Box,
     current_track_path: Rc<RefCell<PathBuf>>,
+    on_track_updated: TrackInfoUpdateCallback,
 ) {
     let chooser = gtk::FileChooserNative::new(
         Some("Відкрити зображення"),
@@ -961,6 +1256,7 @@ fn open_cover_image_dialog(
                     .and_then(|picture| update_embedded_cover(&audio_path, Some(picture)));
                 match result {
                     Ok(()) => {
+                        on_track_updated(audio_path.clone());
                         if let Some(page) = cover_page_weak.upgrade() {
                             refresh_cover_page(&page, &audio_path);
                         }
@@ -1028,6 +1324,7 @@ fn confirm_delete_cover(
     window: &adw::Window,
     cover_page: &gtk::Box,
     current_track_path: Rc<RefCell<PathBuf>>,
+    on_track_updated: TrackInfoUpdateCallback,
 ) {
     let dialog = gtk::MessageDialog::new(
         Some(window),
@@ -1048,6 +1345,7 @@ fn confirm_delete_cover(
         let audio_path = current_track_path.borrow().clone();
         match update_embedded_cover(&audio_path, None) {
             Ok(()) => {
+                on_track_updated(audio_path.clone());
                 if let Some(page) = cover_page_weak.upgrade() {
                     refresh_cover_page(&page, &audio_path);
                 }
@@ -1077,6 +1375,7 @@ fn paste_cover_from_clipboard(
     window: &adw::Window,
     cover_page: &gtk::Box,
     current_track_path: Rc<RefCell<PathBuf>>,
+    on_track_updated: TrackInfoUpdateCallback,
 ) {
     let clipboard = gtk::prelude::WidgetExt::display(window).clipboard();
     let window_weak = window.downgrade();
@@ -1109,6 +1408,7 @@ fn paste_cover_from_clipboard(
 
         match result {
             Ok(()) => {
+                on_track_updated(audio_path.clone());
                 // Do not replace the visible page with a stale image when the
                 // user navigated to another track during the async clipboard read.
                 if path_for_refresh.borrow().as_path() == audio_path.as_path() {
@@ -1124,6 +1424,7 @@ fn install_cover_context_menu(
     window: &adw::Window,
     cover_page: &gtk::Box,
     current_track_path: Rc<RefCell<PathBuf>>,
+    on_track_updated: TrackInfoUpdateCallback,
 ) {
     let popover = gtk::Popover::new();
     popover.set_has_arrow(false);
@@ -1167,6 +1468,7 @@ fn install_cover_context_menu(
     let window_weak_for_open = window.downgrade();
     let page_weak_for_open = cover_page.downgrade();
     let path_for_open = Rc::clone(&current_track_path);
+    let on_track_updated_for_open = Rc::clone(&on_track_updated);
     open_button.connect_clicked(move |_| {
         if let Some(popover) = popover_weak.upgrade() {
             popover.popdown();
@@ -1176,7 +1478,12 @@ fn install_cover_context_menu(
         else {
             return;
         };
-        open_cover_image_dialog(&window, &page, Rc::clone(&path_for_open));
+        open_cover_image_dialog(
+            &window,
+            &page,
+            Rc::clone(&path_for_open),
+            Rc::clone(&on_track_updated_for_open),
+        );
     });
 
     let popover_weak = popover.downgrade();
@@ -1210,6 +1517,7 @@ fn install_cover_context_menu(
     let window_weak_for_paste = window.downgrade();
     let page_weak_for_paste = cover_page.downgrade();
     let path_for_paste = Rc::clone(&current_track_path);
+    let on_track_updated_for_paste = Rc::clone(&on_track_updated);
     paste_button.connect_clicked(move |_| {
         if let Some(popover) = popover_weak.upgrade() {
             popover.popdown();
@@ -1220,13 +1528,19 @@ fn install_cover_context_menu(
         ) else {
             return;
         };
-        paste_cover_from_clipboard(&window, &page, Rc::clone(&path_for_paste));
+        paste_cover_from_clipboard(
+            &window,
+            &page,
+            Rc::clone(&path_for_paste),
+            Rc::clone(&on_track_updated_for_paste),
+        );
     });
 
     let popover_weak = popover.downgrade();
     let window_weak_for_delete = window.downgrade();
     let page_weak_for_delete = cover_page.downgrade();
     let path_for_delete = Rc::clone(&current_track_path);
+    let on_track_updated_for_delete = Rc::clone(&on_track_updated);
     delete_button.connect_clicked(move |_| {
         if let Some(popover) = popover_weak.upgrade() {
             popover.popdown();
@@ -1237,7 +1551,12 @@ fn install_cover_context_menu(
         ) else {
             return;
         };
-        confirm_delete_cover(&window, &page, Rc::clone(&path_for_delete));
+        confirm_delete_cover(
+            &window,
+            &page,
+            Rc::clone(&path_for_delete),
+            Rc::clone(&on_track_updated_for_delete),
+        );
     });
 
     // Capture secondary clicks at the toplevel and check the widget ancestry.
@@ -1443,14 +1762,361 @@ fn update_track_lyrics(audio_path: &Path, lyrics: Option<&str>) -> Result<(), St
     result
 }
 
-fn refresh_lyrics_page(lyrics_page: &gtk::Box, audio_path: &Path) {
-    replace_track_info_box(lyrics_page, build_lyrics_page_content_for_path(audio_path));
+fn create_details_temp_path(audio_path: &Path) -> Result<PathBuf, String> {
+    let parent = audio_path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = audio_path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("audio");
+    let extension = audio_path.extension().and_then(|value| value.to_str());
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("Не вдалося отримати час для тимчасового файлу: {error}"))?
+        .as_nanos();
+    let name = match extension {
+        Some(extension) => format!(
+            ".{stem}.quiet-player-details-{}-{nonce}.{extension}",
+            std::process::id()
+        ),
+        None => format!(
+            ".{stem}.quiet-player-details-{}-{nonce}",
+            std::process::id()
+        ),
+    };
+    let temp_path = parent.join(name);
+    fs::copy(audio_path, &temp_path)
+        .map_err(|error| format!("Не вдалося створити тимчасову копію аудіофайлу: {error}"))?;
+    Ok(temp_path)
 }
 
+fn normalized_detail_text(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn parse_detail_number(value: &str, field_name: &str) -> Result<Option<u32>, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let number = value.parse::<u32>().map_err(|_| {
+        format!("Поле «{field_name}» має містити додатне ціле число або бути порожнім.")
+    })?;
+    if number == 0 {
+        return Err(format!("Поле «{field_name}» має бути більшим за нуль."));
+    }
+    Ok(Some(number))
+}
+
+fn insert_optional_detail_text(
+    tag: &mut Tag,
+    key: ItemKey,
+    value: Option<String>,
+    field_name: &str,
+) -> Result<(), String> {
+    if let Some(value) = value {
+        if !tag.insert_text(key, value) {
+            return Err(format!(
+                "Формат цього аудіофайлу не підтримує запис поля «{field_name}»."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn insert_optional_detail_number(
+    tag: &mut Tag,
+    key: ItemKey,
+    value: Option<u32>,
+    field_name: &str,
+) -> Result<(), String> {
+    if let Some(value) = value {
+        if !tag.insert_text(key, value.to_string()) {
+            return Err(format!(
+                "Формат цього аудіофайлу не підтримує запис поля «{field_name}»."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn first_details_tag_text<'a>(
+    tagged_file: &'a lofty::file::TaggedFile,
+    keys: &[ItemKey],
+) -> Option<&'a str> {
+    keys.iter().find_map(|key| {
+        tagged_file
+            .primary_tag()
+            .and_then(|tag| tag.get_string(*key))
+            .or_else(|| {
+                tagged_file
+                    .tags()
+                    .iter()
+                    .find_map(|tag| tag.get_string(*key))
+            })
+    })
+}
+
+/// Write all fields shown in the Details tab to a temporary copy. Every old
+/// value for those fields is removed from all tags before the new values are
+/// inserted into one writable tag, preventing a secondary tag from restoring
+/// a value that the user cleared.
+fn update_track_details(audio_path: &Path, values: &TrackDetailsEditValues) -> Result<(), String> {
+    let track_number = parse_detail_number(&values.track_number, "Номер треку")?;
+    let track_total = parse_detail_number(&values.track_total, "Загальна кількість треків")?;
+    let disc_number = parse_detail_number(&values.disc_number, "Номер диску")?;
+    let disc_total = parse_detail_number(&values.disc_total, "Загальна кількість дисків")?;
+
+    let expected_title = normalized_detail_text(&values.title);
+    let expected_artist = normalized_detail_text(&values.artist);
+    let expected_album = normalized_detail_text(&values.album);
+    let expected_album_artist = normalized_detail_text(&values.album_artist);
+    let expected_composer = normalized_detail_text(&values.composer);
+    let expected_genre = normalized_detail_text(&values.genre);
+    let expected_year = normalized_detail_text(&values.year);
+    let expected_comment = normalized_detail_text(&values.comment);
+
+    let audio_path = fs::canonicalize(audio_path)
+        .map_err(|error| format!("Не вдалося визначити шлях до аудіофайлу: {error}"))?;
+    let temp_path = create_details_temp_path(&audio_path)?;
+
+    let result = (|| {
+        let mut tagged_file = lofty::read_from_path(&temp_path)
+            .map_err(|error| format!("Не вдалося прочитати метадані аудіофайлу: {error}"))?;
+
+        let detail_keys = [
+            ItemKey::TrackTitle,
+            ItemKey::TrackArtist,
+            ItemKey::AlbumTitle,
+            ItemKey::AlbumArtist,
+            ItemKey::Composer,
+            ItemKey::Genre,
+            ItemKey::ReleaseDate,
+            ItemKey::Year,
+            ItemKey::RecordingDate,
+            ItemKey::TrackNumber,
+            ItemKey::TrackTotal,
+            ItemKey::DiscNumber,
+            ItemKey::DiscTotal,
+            ItemKey::Comment,
+        ];
+
+        let mut tag_types_to_update: Vec<_> = tagged_file
+            .tags()
+            .iter()
+            .filter(|tag| detail_keys.iter().any(|key| tag.get(*key).is_some()))
+            .map(|tag| tag.tag_type())
+            .collect();
+
+        let primary_tag_type = tagged_file.primary_tag_type();
+        let write_tag_type = if tagged_file.tag_support(primary_tag_type).is_writable() {
+            primary_tag_type
+        } else {
+            tagged_file
+                .tags()
+                .iter()
+                .map(|tag| tag.tag_type())
+                .find(|tag_type| tagged_file.tag_support(*tag_type).is_writable())
+                .ok_or_else(|| {
+                    "Формат цього аудіофайлу не має доступного для запису тегу.".to_owned()
+                })?
+        };
+
+        if !tag_types_to_update.contains(&write_tag_type) {
+            tag_types_to_update.push(write_tag_type);
+        }
+
+        for tag_type in &tag_types_to_update {
+            if !tagged_file.tag_support(*tag_type).is_writable() {
+                return Err(
+                    "Один із тегів із властивостями вкладки «Деталі» не підтримує запис змін."
+                        .to_owned(),
+                );
+            }
+        }
+
+        if tagged_file.tag(write_tag_type).is_none() {
+            tagged_file.insert_tag(Tag::new(write_tag_type));
+        }
+
+        for tag_type in &tag_types_to_update {
+            if let Some(tag) = tagged_file.tag_mut(*tag_type) {
+                for key in &detail_keys {
+                    tag.remove_key(*key);
+                }
+            }
+        }
+
+        let tag = tagged_file
+            .tag_mut(write_tag_type)
+            .ok_or_else(|| "Не вдалося підготувати тег для запису метаданих.".to_owned())?;
+
+        insert_optional_detail_text(tag, ItemKey::TrackTitle, expected_title.clone(), "Пісня")?;
+        insert_optional_detail_text(
+            tag,
+            ItemKey::TrackArtist,
+            expected_artist.clone(),
+            "Виконавець",
+        )?;
+        insert_optional_detail_text(tag, ItemKey::AlbumTitle, expected_album.clone(), "Альбом")?;
+        insert_optional_detail_text(
+            tag,
+            ItemKey::AlbumArtist,
+            expected_album_artist.clone(),
+            "Виконавець альбому",
+        )?;
+        insert_optional_detail_text(
+            tag,
+            ItemKey::Composer,
+            expected_composer.clone(),
+            "Композитор",
+        )?;
+        insert_optional_detail_text(tag, ItemKey::Genre, expected_genre.clone(), "Жанр")?;
+        if let Some(year) = expected_year.clone() {
+            let inserted = tag.insert_text(ItemKey::RecordingDate, year.clone())
+                || tag.insert_text(ItemKey::Year, year.clone())
+                || tag.insert_text(ItemKey::ReleaseDate, year);
+            if !inserted {
+                return Err("Формат цього аудіофайлу не підтримує запис поля «Рік».".to_owned());
+            }
+        }
+        insert_optional_detail_number(tag, ItemKey::TrackNumber, track_number, "Номер треку")?;
+        insert_optional_detail_number(
+            tag,
+            ItemKey::TrackTotal,
+            track_total,
+            "Загальна кількість треків",
+        )?;
+        insert_optional_detail_number(tag, ItemKey::DiscNumber, disc_number, "Номер диску")?;
+        insert_optional_detail_number(
+            tag,
+            ItemKey::DiscTotal,
+            disc_total,
+            "Загальна кількість дисків",
+        )?;
+        insert_optional_detail_text(tag, ItemKey::Comment, expected_comment.clone(), "Коментар")?;
+
+        tagged_file
+            .save_to_path(&temp_path, WriteOptions::default())
+            .map_err(|error| format!("Не вдалося записати метадані аудіофайлу: {error}"))?;
+
+        let verification = lofty::read_from_path(&temp_path)
+            .map_err(|error| format!("Не вдалося перевірити оновлені метадані: {error}"))?;
+
+        let text_checks = [
+            (
+                "Пісня",
+                first_details_tag_text(&verification, &[ItemKey::TrackTitle]),
+                expected_title.as_deref(),
+            ),
+            (
+                "Виконавець",
+                first_details_tag_text(&verification, &[ItemKey::TrackArtist]),
+                expected_artist.as_deref(),
+            ),
+            (
+                "Альбом",
+                first_details_tag_text(&verification, &[ItemKey::AlbumTitle]),
+                expected_album.as_deref(),
+            ),
+            (
+                "Виконавець альбому",
+                first_details_tag_text(&verification, &[ItemKey::AlbumArtist]),
+                expected_album_artist.as_deref(),
+            ),
+            (
+                "Композитор",
+                first_details_tag_text(&verification, &[ItemKey::Composer]),
+                expected_composer.as_deref(),
+            ),
+            (
+                "Жанр",
+                first_details_tag_text(&verification, &[ItemKey::Genre]),
+                expected_genre.as_deref(),
+            ),
+            (
+                "Рік",
+                first_details_tag_text(
+                    &verification,
+                    &[ItemKey::ReleaseDate, ItemKey::Year, ItemKey::RecordingDate],
+                ),
+                expected_year.as_deref(),
+            ),
+            (
+                "Коментар",
+                first_details_tag_text(&verification, &[ItemKey::Comment]),
+                expected_comment.as_deref(),
+            ),
+        ];
+        for (field_name, actual, expected) in text_checks {
+            if actual != expected {
+                return Err(format!(
+                    "Перевірка не підтвердила збереження поля «{field_name}»."
+                ));
+            }
+        }
+
+        let actual_track_number = verification
+            .primary_tag()
+            .and_then(|tag| tag.track())
+            .or_else(|| verification.tags().iter().find_map(|tag| tag.track()));
+        let actual_track_total = verification
+            .primary_tag()
+            .and_then(|tag| tag.track_total())
+            .or_else(|| verification.tags().iter().find_map(|tag| tag.track_total()));
+        let actual_disc_number = verification
+            .primary_tag()
+            .and_then(|tag| tag.disk())
+            .or_else(|| verification.tags().iter().find_map(|tag| tag.disk()));
+        let actual_disc_total = verification
+            .primary_tag()
+            .and_then(|tag| tag.disk_total())
+            .or_else(|| verification.tags().iter().find_map(|tag| tag.disk_total()));
+
+        if actual_track_number != track_number
+            || actual_track_total != track_total
+            || actual_disc_number != disc_number
+            || actual_disc_total != disc_total
+        {
+            return Err("Перевірка не підтвердила збереження номерів треку або диску.".to_owned());
+        }
+
+        fs::rename(&temp_path, &audio_path)
+            .map_err(|error| format!("Не вдалося замінити оригінальний аудіофайл: {error}"))?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+fn refresh_lyrics_page(
+    lyrics_page: &gtk::Box,
+    audio_path: &Path,
+    current_track_path: Rc<RefCell<PathBuf>>,
+    lyrics_edit_state: Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    lyrics_save_button_slot: Rc<RefCell<Option<gtk::Button>>>,
+) {
+    replace_track_info_box(lyrics_page, build_lyrics_page_content_for_path(audio_path));
+    install_lyrics_editor_tracking(
+        lyrics_page,
+        current_track_path,
+        lyrics_edit_state,
+        details_edit_state,
+        lyrics_save_button_slot,
+    );
+}
 fn confirm_delete_track_lyrics(
     window: &adw::Window,
     lyrics_page: &gtk::Box,
     current_track_path: Rc<RefCell<PathBuf>>,
+    lyrics_edit_state: Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    lyrics_save_button_slot: Rc<RefCell<Option<gtk::Button>>>,
+    on_track_updated: TrackInfoUpdateCallback,
 ) {
     let audio_path = current_track_path.borrow().clone();
     let path_for_refresh = Rc::clone(&current_track_path);
@@ -1471,11 +2137,24 @@ fn confirm_delete_track_lyrics(
             return;
         }
 
-        match update_track_lyrics(&audio_path, None) {
+        let delete_result = if read_track_lyrics(&audio_path).is_some() {
+            update_track_lyrics(&audio_path, None)
+        } else {
+            Ok(())
+        };
+        match delete_result {
             Ok(()) => {
+                on_track_updated(audio_path.clone());
                 if path_for_refresh.borrow().as_path() == audio_path.as_path() {
                     if let Some(page) = page_weak.upgrade() {
-                        refresh_lyrics_page(&page, &audio_path);
+                        refresh_lyrics_page(
+                            &page,
+                            &audio_path,
+                            Rc::clone(&path_for_refresh),
+                            Rc::clone(&lyrics_edit_state),
+                            Rc::clone(&details_edit_state),
+                            Rc::clone(&lyrics_save_button_slot),
+                        );
                     }
                 }
             }
@@ -1493,6 +2172,10 @@ fn install_lyrics_context_menu(
     window: &adw::Window,
     lyrics_page: &gtk::Box,
     current_track_path: Rc<RefCell<PathBuf>>,
+    lyrics_edit_state: Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    lyrics_save_button_slot: Rc<RefCell<Option<gtk::Button>>>,
+    on_track_updated: TrackInfoUpdateCallback,
 ) {
     let popover = gtk::Popover::new();
     popover.set_has_arrow(false);
@@ -1529,6 +2212,10 @@ fn install_lyrics_context_menu(
     let popover_weak = popover.downgrade();
     let window_weak_for_copy = window.downgrade();
     let path_for_copy = Rc::clone(&current_track_path);
+    let edit_state_for_copy = Rc::clone(&lyrics_edit_state);
+    let details_state_for_copy = Rc::clone(&details_edit_state);
+    let save_slot_for_copy = Rc::clone(&lyrics_save_button_slot);
+    let on_track_updated_for_copy = Rc::clone(&on_track_updated);
     copy_button.connect_clicked(move |_| {
         if let Some(popover) = popover_weak.upgrade() {
             popover.popdown();
@@ -1536,6 +2223,15 @@ fn install_lyrics_context_menu(
         let Some(window) = window_weak_for_copy.upgrade() else {
             return;
         };
+        if let Err(error) = save_pending_track_changes(
+            &edit_state_for_copy,
+            &details_state_for_copy,
+            &save_slot_for_copy,
+            &on_track_updated_for_copy,
+        ) {
+            show_cover_error(&window, &error);
+            return;
+        }
         let audio_path = path_for_copy.borrow().clone();
         match read_track_lyrics(&audio_path) {
             Some(lyrics) => {
@@ -1554,6 +2250,10 @@ fn install_lyrics_context_menu(
     let window_weak_for_paste = window.downgrade();
     let page_weak_for_paste = lyrics_page.downgrade();
     let path_for_paste = Rc::clone(&current_track_path);
+    let edit_state_for_paste = Rc::clone(&lyrics_edit_state);
+    let details_state_for_paste = Rc::clone(&details_edit_state);
+    let save_slot_for_paste = Rc::clone(&lyrics_save_button_slot);
+    let on_track_updated_for_paste = Rc::clone(&on_track_updated);
     paste_button.connect_clicked(move |_| {
         if let Some(popover) = popover_weak.upgrade() {
             popover.popdown();
@@ -1565,12 +2265,28 @@ fn install_lyrics_context_menu(
             return;
         };
 
+        if let Err(error) = save_pending_track_changes(
+            &edit_state_for_paste,
+            &details_state_for_paste,
+            &save_slot_for_paste,
+            &on_track_updated_for_paste,
+        ) {
+            show_cover_error(&window, &error);
+            return;
+        }
         // Pin the destination to the track selected when Paste was activated.
         let audio_path = path_for_paste.borrow().clone();
         let path_for_refresh = Rc::clone(&path_for_paste);
+        let edit_state_for_refresh = Rc::clone(&edit_state_for_paste);
+        let details_state_for_refresh = Rc::clone(&details_state_for_paste);
+        let save_slot_for_refresh = Rc::clone(&save_slot_for_paste);
         let clipboard = gtk::prelude::WidgetExt::display(&window).clipboard();
         let window_weak = window.downgrade();
         let page_weak = page.downgrade();
+        // The GTK clicked handler is Fn and may run repeatedly. Give its
+        // nested asynchronous callback its own Rc clone instead of moving
+        // the outer handler's captured value.
+        let on_track_updated_for_paste_async = Rc::clone(&on_track_updated_for_paste);
         clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |clipboard_result| {
             let (Some(window), Some(page)) = (window_weak.upgrade(), page_weak.upgrade()) else {
                 return;
@@ -1588,8 +2304,16 @@ fn install_lyrics_context_menu(
 
             match result {
                 Ok(()) => {
+                    on_track_updated_for_paste_async(audio_path.clone());
                     if path_for_refresh.borrow().as_path() == audio_path.as_path() {
-                        refresh_lyrics_page(&page, &audio_path);
+                        refresh_lyrics_page(
+                            &page,
+                            &audio_path,
+                            Rc::clone(&path_for_refresh),
+                            Rc::clone(&edit_state_for_refresh),
+                            Rc::clone(&details_state_for_refresh),
+                            Rc::clone(&save_slot_for_refresh),
+                        );
                     }
                 }
                 Err(error) => show_cover_error(&window, &error),
@@ -1601,6 +2325,10 @@ fn install_lyrics_context_menu(
     let window_weak_for_delete = window.downgrade();
     let page_weak_for_delete = lyrics_page.downgrade();
     let path_for_delete = Rc::clone(&current_track_path);
+    let edit_state_for_delete = Rc::clone(&lyrics_edit_state);
+    let details_state_for_delete = Rc::clone(&details_edit_state);
+    let save_slot_for_delete = Rc::clone(&lyrics_save_button_slot);
+    let on_track_updated_for_delete = Rc::clone(&on_track_updated);
     delete_button.connect_clicked(move |_| {
         if let Some(popover) = popover_weak.upgrade() {
             popover.popdown();
@@ -1611,7 +2339,24 @@ fn install_lyrics_context_menu(
         ) else {
             return;
         };
-        confirm_delete_track_lyrics(&window, &page, Rc::clone(&path_for_delete));
+        if let Err(error) = save_pending_track_changes(
+            &edit_state_for_delete,
+            &details_state_for_delete,
+            &save_slot_for_delete,
+            &on_track_updated_for_delete,
+        ) {
+            show_cover_error(&window, &error);
+            return;
+        }
+        confirm_delete_track_lyrics(
+            &window,
+            &page,
+            Rc::clone(&path_for_delete),
+            Rc::clone(&edit_state_for_delete),
+            Rc::clone(&details_state_for_delete),
+            Rc::clone(&save_slot_for_delete),
+            Rc::clone(&on_track_updated_for_delete),
+        );
     });
 
     // Capture right-clicks at the toplevel and show the popup only for points
@@ -1625,6 +2370,7 @@ fn install_lyrics_context_menu(
     let copy_button_for_menu = copy_button.clone();
     let delete_button_for_menu = delete_button.clone();
     let path_for_menu = Rc::clone(&current_track_path);
+    let edit_state_for_menu = Rc::clone(&lyrics_edit_state);
     gesture.connect_pressed(move |gesture, _press_count, x, y| {
         let (Some(window), Some(page), Some(popover)) = (
             window_weak.upgrade(),
@@ -1653,7 +2399,13 @@ fn install_lyrics_context_menu(
             return;
         }
 
-        let has_lyrics = read_track_lyrics(path_for_menu.borrow().as_path()).is_some();
+        let has_unsaved_lyrics = edit_state_for_menu
+            .borrow()
+            .as_ref()
+            .map(|(_, text)| !text.trim().is_empty())
+            .unwrap_or(false);
+        let has_lyrics =
+            has_unsaved_lyrics || read_track_lyrics(path_for_menu.borrow().as_path()).is_some();
         copy_button_for_menu.set_sensitive(has_lyrics);
         delete_button_for_menu.set_sensitive(has_lyrics);
 
@@ -1669,6 +2421,116 @@ fn install_lyrics_context_menu(
     window.add_controller(gesture);
 }
 
+fn find_lyrics_text_view(widget: &gtk::Widget) -> Option<gtk::TextView> {
+    if let Some(text_view) = widget.downcast_ref::<gtk::TextView>() {
+        return Some(text_view.clone());
+    }
+
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(text_view) = find_lyrics_text_view(&current) {
+            return Some(text_view);
+        }
+        child = current.next_sibling();
+    }
+    None
+}
+
+fn install_lyrics_editor_tracking(
+    lyrics_page: &gtk::Box,
+    current_track_path: Rc<RefCell<PathBuf>>,
+    lyrics_edit_state: Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    lyrics_save_button_slot: Rc<RefCell<Option<gtk::Button>>>,
+) {
+    *lyrics_edit_state.borrow_mut() = None;
+    update_track_info_save_button(
+        &lyrics_edit_state,
+        &details_edit_state,
+        &lyrics_save_button_slot,
+    );
+
+    let page_widget: gtk::Widget = lyrics_page.clone().upcast();
+    let Some(text_view) = find_lyrics_text_view(&page_widget) else {
+        return;
+    };
+    let audio_path = current_track_path.borrow().clone();
+    let buffer = text_view.buffer();
+
+    buffer.connect_changed(move |buffer| {
+        let (start, end) = buffer.bounds();
+        let text = buffer.text(&start, &end, true).to_string();
+        *lyrics_edit_state.borrow_mut() = Some((audio_path.clone(), text));
+        update_track_info_save_button(
+            &lyrics_edit_state,
+            &details_edit_state,
+            &lyrics_save_button_slot,
+        );
+    });
+}
+
+fn save_pending_track_lyrics(
+    lyrics_edit_state: &Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: &Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    save_button_slot: &Rc<RefCell<Option<gtk::Button>>>,
+    on_track_updated: &TrackInfoUpdateCallback,
+) -> Result<(), String> {
+    let Some((audio_path, text)) = lyrics_edit_state.borrow().clone() else {
+        update_track_info_save_button(lyrics_edit_state, details_edit_state, save_button_slot);
+        return Ok(());
+    };
+
+    if text.trim().is_empty() {
+        if read_track_lyrics(&audio_path).is_some() {
+            update_track_lyrics(&audio_path, None)?;
+        }
+    } else {
+        update_track_lyrics(&audio_path, Some(text.as_str()))?;
+    }
+    on_track_updated(audio_path.clone());
+    *lyrics_edit_state.borrow_mut() = None;
+    update_track_info_save_button(lyrics_edit_state, details_edit_state, save_button_slot);
+    Ok(())
+}
+
+fn save_pending_track_details(
+    details_edit_state: &Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    lyrics_edit_state: &Rc<RefCell<Option<(PathBuf, String)>>>,
+    save_button_slot: &Rc<RefCell<Option<gtk::Button>>>,
+    on_track_updated: &TrackInfoUpdateCallback,
+) -> Result<(), String> {
+    let Some((audio_path, values)) = details_edit_state.borrow().clone() else {
+        update_track_info_save_button(lyrics_edit_state, details_edit_state, save_button_slot);
+        return Ok(());
+    };
+
+    update_track_details(&audio_path, &values)?;
+    on_track_updated(audio_path.clone());
+    *details_edit_state.borrow_mut() = None;
+    update_track_info_save_button(lyrics_edit_state, details_edit_state, save_button_slot);
+    Ok(())
+}
+
+fn save_pending_track_changes(
+    lyrics_edit_state: &Rc<RefCell<Option<(PathBuf, String)>>>,
+    details_edit_state: &Rc<RefCell<Option<(PathBuf, TrackDetailsEditValues)>>>,
+    save_button_slot: &Rc<RefCell<Option<gtk::Button>>>,
+    on_track_updated: &TrackInfoUpdateCallback,
+) -> Result<(), String> {
+    save_pending_track_details(
+        details_edit_state,
+        lyrics_edit_state,
+        save_button_slot,
+        on_track_updated,
+    )?;
+    save_pending_track_lyrics(
+        lyrics_edit_state,
+        details_edit_state,
+        save_button_slot,
+        on_track_updated,
+    )
+}
+
 fn build_lyrics_page_content(track: &TrackInfo) -> gtk::Box {
     build_lyrics_page_content_for_path(&track.path)
 }
@@ -1678,33 +2540,47 @@ fn build_lyrics_page_content_for_path(path: &Path) -> gtk::Box {
     content.set_hexpand(true);
     content.set_vexpand(true);
 
-    if let Some(lyrics) = read_track_lyrics(path) {
-        let scrolled = gtk::ScrolledWindow::new();
-        scrolled.set_hexpand(true);
-        scrolled.set_vexpand(true);
-        scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scrolled.add_css_class("quiet-player-track-info-lyrics-scroll");
+    let lyrics = read_track_lyrics(path);
+    let scrolled = gtk::ScrolledWindow::new();
+    scrolled.set_hexpand(true);
+    scrolled.set_vexpand(true);
+    scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scrolled.add_css_class("quiet-player-track-info-lyrics-scroll");
 
-        let text = gtk::TextView::new();
-        text.set_editable(false);
-        text.set_cursor_visible(false);
-        text.set_wrap_mode(gtk::WrapMode::WordChar);
-        text.set_hexpand(true);
-        text.set_vexpand(true);
-        text.add_css_class("quiet-player-track-info-lyrics-text");
-        text.buffer().set_text(&lyrics);
-        scrolled.set_child(Some(&text));
-        content.append(&scrolled);
-    } else {
-        let placeholder = gtk::Label::new(Some("Текст пісні відсутній"));
-        placeholder.set_hexpand(true);
-        placeholder.set_vexpand(true);
-        placeholder.set_halign(gtk::Align::Center);
-        placeholder.set_valign(gtk::Align::Center);
-        placeholder.add_css_class("quiet-player-track-info-lyrics-placeholder");
-        content.append(&placeholder);
-    }
+    let text = gtk::TextView::new();
+    text.set_editable(true);
+    text.set_cursor_visible(true);
+    text.set_wrap_mode(gtk::WrapMode::WordChar);
+    text.set_hexpand(true);
+    text.set_vexpand(true);
+    text.add_css_class("quiet-player-track-info-lyrics-text");
+    text.buffer().set_text(lyrics.as_deref().unwrap_or(""));
+    let buffer = text.buffer();
+    scrolled.set_child(Some(&text));
 
+    // Keep the empty-state hint above the editor; it disappears as soon as
+    // the user enters the first character and returns when the buffer is empty.
+    let overlay = gtk::Overlay::new();
+    overlay.set_hexpand(true);
+    overlay.set_vexpand(true);
+    overlay.set_child(Some(&scrolled));
+
+    let placeholder = gtk::Label::new(Some("Текст пісні відсутній"));
+    placeholder.set_halign(gtk::Align::Center);
+    placeholder.set_valign(gtk::Align::Center);
+    placeholder.set_can_target(false);
+    placeholder.add_css_class("quiet-player-track-info-lyrics-placeholder");
+    placeholder.set_visible(lyrics.is_none());
+    overlay.add_overlay(&placeholder);
+
+    let placeholder_weak = placeholder.downgrade();
+    buffer.connect_changed(move |buffer| {
+        if let Some(placeholder) = placeholder_weak.upgrade() {
+            placeholder.set_visible(buffer.char_count() == 0);
+        }
+    });
+
+    content.append(&overlay);
     content
 }
 

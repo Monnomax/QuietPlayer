@@ -479,22 +479,43 @@ fn show_window(
     });
 
     let side_bar_slot: Rc<RefCell<Option<SideBar>>> = Rc::new(RefCell::new(None));
+    let library_info_slot: Rc<RefCell<Option<LibraryInfoPopover>>> = Rc::new(RefCell::new(None));
     let playback_library_context: Rc<RefCell<Option<PlaybackLibraryContext>>> =
         Rc::new(RefCell::new(None));
     let side_bar_for_track_activation = Rc::clone(&side_bar_slot);
     let context_for_track_activation = Rc::clone(&playback_library_context);
     // Track Info is an independent top-level application window.
     let track_info_application = app.clone();
-    let on_track_info: Rc<dyn Fn(TrackInfo, crate::track_info::TrackInfoNavigator, bool, bool)> =
-        Rc::new(move |track, navigator, can_previous, can_next| {
+    let on_track_info: Rc<
+        dyn Fn(
+            TrackInfo,
+            crate::track_info::TrackInfoNavigator,
+            crate::track_info::TrackInfoUpdateCallback,
+            bool,
+            bool,
+        ),
+    > = Rc::new(
+        move |track, navigator, on_track_updated, can_previous, can_next| {
             crate::track_info::present(
                 &track_info_application,
                 &track,
                 navigator,
+                on_track_updated,
                 can_previous,
                 can_next,
             );
-        });
+        },
+    );
+    let side_bar_for_track_update = Rc::clone(&side_bar_slot);
+    let library_info_for_track_update = Rc::clone(&library_info_slot);
+    let on_tracks_updated: Rc<dyn Fn(Vec<TrackInfo>)> = Rc::new(move |tracks| {
+        if let Some(side_bar) = side_bar_for_track_update.borrow().as_ref() {
+            side_bar.set_tracks(&tracks);
+        }
+        if let Some(library_info) = library_info_for_track_update.borrow().as_ref() {
+            library_info.set_summary(&LibrarySummary::from_tracks(&tracks));
+        }
+    });
     let track_list = TrackList::new(
         move |path, track_list_view_state| {
             let side_bar_state = side_bar_for_track_activation
@@ -520,6 +541,7 @@ fn show_window(
             );
         },
         Rc::clone(&on_track_info),
+        Rc::clone(&on_tracks_updated),
         initial_sort_state,
         initial_auto_column_width,
         initial_ignore_articles_in_artist_sorting,
@@ -1090,6 +1112,7 @@ fn show_window(
     tool_bar.panel().append(&spacer);
 
     let library_info = LibraryInfoPopover::new();
+    *library_info_slot.borrow_mut() = Some(library_info.clone());
     tool_bar.panel().append(library_info.widget());
 
     let equalizer_icon_file = gio::File::for_path(
