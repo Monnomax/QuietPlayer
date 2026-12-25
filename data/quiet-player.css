@@ -1052,8 +1052,11 @@ button.quiet-player-track-context-menu-item {
 /* Keep the toplevel's native Adwaita shadow; flatten only its inner surfaces. */
 window.dark.quiet-player-track-info-window .quiet-player-track-info-root,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-header,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-top-bar,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-tabs,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-content-bar,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-stack,
+window.dark.quiet-player-track-info-window .quiet-player-track-info-bottom-bar,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-page,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-page viewport,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-grid,
@@ -1065,8 +1068,11 @@ window.dark.quiet-player-track-info-window .quiet-player-track-info-artwork {
 
 window.light.quiet-player-track-info-window .quiet-player-track-info-root,
 window.light.quiet-player-track-info-window .quiet-player-track-info-header,
+window.light.quiet-player-track-info-window .quiet-player-track-info-top-bar,
 window.light.quiet-player-track-info-window .quiet-player-track-info-tabs,
+window.light.quiet-player-track-info-window .quiet-player-track-info-content-bar,
 window.light.quiet-player-track-info-window .quiet-player-track-info-stack,
+window.light.quiet-player-track-info-window .quiet-player-track-info-bottom-bar,
 window.light.quiet-player-track-info-window .quiet-player-track-info-page,
 window.light.quiet-player-track-info-window .quiet-player-track-info-page viewport,
 window.light.quiet-player-track-info-window .quiet-player-track-info-grid,
@@ -1083,6 +1089,8 @@ window.light.quiet-player-track-info-window .quiet-player-track-info-artwork {
 }
 
 
+.quiet-player-track-info-content-bar,
+.quiet-player-track-info-bottom-bar,
 .quiet-player-track-info-page,
 .quiet-player-track-info-page viewport,
 .quiet-player-track-info-stack {
@@ -1141,18 +1149,6 @@ window.light .quiet-player-track-info-footer {
 .quiet-player-track-info-footer {
     min-height: 0px;
     padding: 20px 20px;
-    border: none;
-    box-shadow: none;
-}
-
-.quiet-player-track-info-drag-handle {
-    min-width: 180px;
-    min-height: 36px;
-    padding: 0;
-    margin: 0;
-    color: transparent;
-    background-color: transparent;
-    background-image: none;
     border: none;
     box-shadow: none;
 }
@@ -1237,3 +1233,45 @@ window.light stackswitcher.quiet-player-track-info-switcher button:checked:hover
     background-color: #ded9e8;
 }
 
+
+
+/* ---------------- Track Info: embedded album cover ---------------- */
+
+.quiet-player-track-info-cover-content {
+    padding: 20px;
+}
+
+.quiet-player-track-info-cover-image {
+    min-width: 0;
+    min-height: 0;
+}
+
+.quiet-player-track-info-cover-placeholder {
+    color: #929292;
+    font-size: 13px;
+}
+
+
+/* ---------------- Track Info: embedded lyrics ---------------- */
+
+.quiet-player-track-info-lyrics-scroll {
+    border: none;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
+textview.quiet-player-track-info-lyrics-text {
+    padding: 20px;
+    font-size: 14px;
+    border: none;
+    border-radius: 10px;
+    background-color: #282828;
+    background-image: none;
+    box-shadow: none;
+}
+
+label.quiet-player-track-info-lyrics-placeholder {
+    color: #969696;
+    font-size: 13px;
+}

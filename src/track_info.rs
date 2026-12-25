@@ -5,7 +5,7 @@ use adw::gtk;
 use adw::prelude::*;
 use lofty::prelude::TaggedFileExt;
 use lofty::probe::Probe;
-use lofty::tag::Accessor;
+use lofty::tag::{Accessor, ItemKey};
 
 use crate::media::library::TrackInfo;
 
@@ -52,11 +52,18 @@ pub fn present(
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.add_css_class("quiet-player-track-info-root");
 
-    // The tab buttons live in the center of the window; GtkStack keeps the
-    // pages visually seamless without Notebook's built-in separator lines.
-    let tabs_bar = gtk::CenterBox::new();
-    tabs_bar.set_hexpand(true);
-    tabs_bar.add_css_class("quiet-player-track-info-tabs");
+    // TopBar: centered tabs and the only area that controls window movement
+    // and maximize/unmaximize gestures.
+    let top_bar = gtk::CenterBox::new();
+    top_bar.set_hexpand(true);
+    top_bar.add_css_class("quiet-player-track-info-top-bar");
+    top_bar.add_css_class("quiet-player-track-info-tabs");
+
+    // ContentBar: the stack expands to consume all space between the bars.
+    let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content_bar.set_hexpand(true);
+    content_bar.set_vexpand(true);
+    content_bar.add_css_class("quiet-player-track-info-content-bar");
 
     let stack = gtk::Stack::new();
     stack.set_hexpand(true);
@@ -69,6 +76,20 @@ pub fn present(
     details_page.add_css_class("quiet-player-track-info-page");
     replace_track_info_page(&details_page, build_details_page(track));
 
+    // Cover page stays between Details and File in the StackSwitcher order.
+    let cover_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    cover_page.set_hexpand(true);
+    cover_page.set_vexpand(true);
+    cover_page.add_css_class("quiet-player-track-info-page");
+    replace_track_info_box(&cover_page, build_cover_page_content(track));
+
+    // Lyrics is the third tab: Details, Cover, Lyrics, File.
+    let lyrics_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    lyrics_page.set_hexpand(true);
+    lyrics_page.set_vexpand(true);
+    lyrics_page.add_css_class("quiet-player-track-info-page");
+    replace_track_info_box(&lyrics_page, build_lyrics_page_content(track));
+
     let file_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     file_page.set_hexpand(true);
     file_page.set_vexpand(true);
@@ -76,6 +97,8 @@ pub fn present(
     replace_track_info_page(&file_page, build_file_page(track));
 
     stack.add_titled(&details_page, Some("details"), "Деталі");
+    stack.add_titled(&cover_page, Some("cover"), "Обкладинка");
+    stack.add_titled(&lyrics_page, Some("lyrics"), "Текст");
     stack.add_titled(&file_page, Some("file"), "Файл");
 
     // Use GTK's native tab buttons instead of custom, text-only ToggleButtons.
@@ -83,15 +106,17 @@ pub fn present(
     switcher.set_stack(Some(&stack));
     switcher.add_css_class("quiet-player-track-info-switcher");
     switcher.set_halign(gtk::Align::Center);
-    tabs_bar.set_center_widget(Some(&switcher));
+    top_bar.set_center_widget(Some(&switcher));
 
-    root.append(&tabs_bar);
-    root.append(&stack);
+    content_bar.append(&stack);
+    root.append(&top_bar);
+    root.append(&content_bar);
 
     // Bottom controls: navigation on the left, dialog actions on the right.
-    let footer = gtk::CenterBox::new();
-    footer.set_hexpand(true);
-    footer.add_css_class("quiet-player-track-info-footer");
+    let bottom_bar = gtk::CenterBox::new();
+    bottom_bar.set_hexpand(true);
+    bottom_bar.add_css_class("quiet-player-track-info-bottom-bar");
+    bottom_bar.add_css_class("quiet-player-track-info-footer");
 
     let navigation = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     navigation.add_css_class("quiet-player-track-info-footer-navigation");
@@ -137,6 +162,8 @@ pub fn present(
 
     let navigator_for_previous = Rc::clone(&navigator);
     let details_page_for_previous = details_page.clone();
+    let cover_page_for_previous = cover_page.clone();
+    let lyrics_page_for_previous = lyrics_page.clone();
     let file_page_for_previous = file_page.clone();
     let previous_button_for_previous = previous_button.downgrade();
     let next_button_for_previous = next_button.downgrade();
@@ -147,6 +174,14 @@ pub fn present(
         replace_track_info_page(
             &details_page_for_previous,
             build_details_page(&target_track),
+        );
+        replace_track_info_box(
+            &cover_page_for_previous,
+            build_cover_page_content(&target_track),
+        );
+        replace_track_info_box(
+            &lyrics_page_for_previous,
+            build_lyrics_page_content(&target_track),
         );
         replace_track_info_page(&file_page_for_previous, build_file_page(&target_track));
         if let Some(button) = previous_button_for_previous.upgrade() {
@@ -159,6 +194,8 @@ pub fn present(
 
     let navigator_for_next = Rc::clone(&navigator);
     let details_page_for_next = details_page.clone();
+    let cover_page_for_next = cover_page.clone();
+    let lyrics_page_for_next = lyrics_page.clone();
     let file_page_for_next = file_page.clone();
     let previous_button_for_next = previous_button.downgrade();
     let next_button_for_next = next_button.downgrade();
@@ -167,6 +204,14 @@ pub fn present(
             return;
         };
         replace_track_info_page(&details_page_for_next, build_details_page(&target_track));
+        replace_track_info_box(
+            &cover_page_for_next,
+            build_cover_page_content(&target_track),
+        );
+        replace_track_info_box(
+            &lyrics_page_for_next,
+            build_lyrics_page_content(&target_track),
+        );
         replace_track_info_page(&file_page_for_next, build_file_page(&target_track));
         if let Some(button) = previous_button_for_next.upgrade() {
             button.set_sensitive(can_previous);
@@ -175,67 +220,6 @@ pub fn present(
             button.set_sensitive(can_next);
         }
     });
-
-    // Keep a neutral center spacer in the footer. Window movement is handled
-    // by a capture-phase gesture on the complete root surface below.
-    let drag_handle = gtk::Label::new(Some(" "));
-    drag_handle.set_size_request(180, 36);
-    drag_handle.set_halign(gtk::Align::Center);
-    drag_handle.set_valign(gtk::Align::Center);
-    drag_handle.set_can_target(true);
-    drag_handle.add_css_class("quiet-player-track-info-drag-handle");
-
-    let move_gesture = gtk::GestureClick::new();
-    move_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
-    move_gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let drag_root = root.downgrade();
-    let drag_window = window.downgrade();
-    move_gesture.connect_pressed(move |gesture, _n_press, x, y| {
-        let Some(drag_root) = drag_root.upgrade() else {
-            return;
-        };
-
-        // Buttons, editable fields, sliders, scrollbars and selectable text
-        // retain their normal click/selection behavior.
-        if track_info_drag_target_is_interactive(&drag_root, x, y) {
-            gesture.set_state(gtk::EventSequenceState::Denied);
-            return;
-        }
-
-        let Some(drag_window) = drag_window.upgrade() else {
-            return;
-        };
-        let Some(event) = gesture.last_event(None) else {
-            eprintln!("Track Info: немає GDK-події для початку переміщення");
-            return;
-        };
-        let Some(device) = event.device().or_else(|| gesture.device()) else {
-            eprintln!("Track Info: немає пристрою вказівника для початку переміщення");
-            return;
-        };
-        let Some((surface_x, surface_y)) = event.position() else {
-            eprintln!("Track Info: GDK не повернув координати поверхні");
-            return;
-        };
-        let Some(surface) = drag_window.surface() else {
-            eprintln!("Track Info: вікно ще не має GDK surface");
-            return;
-        };
-        let Some(toplevel) = surface.downcast_ref::<gtk::gdk::Toplevel>() else {
-            eprintln!("Track Info: GDK surface не реалізує Toplevel");
-            return;
-        };
-
-        gesture.set_state(gtk::EventSequenceState::Claimed);
-        toplevel.begin_move(
-            &device,
-            gtk::gdk::BUTTON_PRIMARY as i32,
-            surface_x,
-            surface_y,
-            event.time(),
-        );
-    });
-    root.add_controller(move_gesture);
 
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.add_css_class("quiet-player-track-info-footer-actions");
@@ -256,26 +240,182 @@ pub fn present(
     actions.append(&cancel_button);
     actions.append(&save_button);
 
-    footer.set_start_widget(Some(&navigation));
-    footer.set_center_widget(Some(&drag_handle));
-    footer.set_end_widget(Some(&actions));
-    root.append(&footer);
+    // BottomBar has only functional controls: navigation on the left and
+    // dialog actions on the right. It has no window-dragging area.
+    bottom_bar.set_start_widget(Some(&navigation));
+    bottom_bar.set_end_widget(Some(&actions));
+    root.append(&bottom_bar);
+
+    install_track_info_window_interactions(&window, &top_bar);
 
     window.set_content(Some(&root));
     window.present();
 }
 
-/// Returns true when a primary-button press belongs to a control that must
-/// keep its own interaction. Non-focusable background/spacing areas remain
-/// available for moving the top-level window.
-fn track_info_drag_target_is_interactive(root: &gtk::Box, x: f64, y: f64) -> bool {
-    let Some(mut target) = root.pick(x, y, gtk::PickFlags::DEFAULT) else {
-        return false;
+/// Installs window interactions that are active only over the TopBar.
+/// The click gesture handles double-click; dragging starts only after the
+/// pointer has moved at least 8 px, matching MainBar's interaction model.
+fn install_track_info_window_interactions(window: &adw::Window, top_bar: &gtk::CenterBox) {
+    use std::cell::{Cell, RefCell};
+
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+    let window_for_click = window.downgrade();
+    let top_bar_for_click = top_bar.downgrade();
+    click.connect_pressed(move |gesture, press_count, x, y| {
+        let (Some(window), Some(top_bar)) =
+            (window_for_click.upgrade(), top_bar_for_click.upgrade())
+        else {
+            let _ = gesture.set_state(gtk::EventSequenceState::Denied);
+            return;
+        };
+
+        match track_info_top_bar_target(&window, &top_bar, x, y) {
+            Some(true) | None => {
+                let _ = gesture.set_state(gtk::EventSequenceState::Denied);
+            }
+            Some(false) => {
+                let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
+                if press_count == 2 {
+                    if window.is_maximized() {
+                        window.unmaximize();
+                    } else {
+                        window.maximize();
+                    }
+                }
+            }
+        }
+    });
+
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(gtk::gdk::BUTTON_PRIMARY);
+    drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+
+    let drag_candidate = Rc::new(Cell::new(false));
+    let drag_started = Rc::new(Cell::new(false));
+    let drag_origin = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
+    let drag_device = Rc::new(RefCell::new(None::<gtk::gdk::Device>));
+    let drag_timestamp = Rc::new(Cell::new(gtk::gdk::CURRENT_TIME));
+
+    {
+        let candidate = Rc::clone(&drag_candidate);
+        let started = Rc::clone(&drag_started);
+        let origin = Rc::clone(&drag_origin);
+        let device_slot = Rc::clone(&drag_device);
+        let timestamp_slot = Rc::clone(&drag_timestamp);
+        let window_for_drag = window.downgrade();
+        let top_bar_for_drag = top_bar.downgrade();
+
+        drag.connect_drag_begin(move |gesture, start_x, start_y| {
+            let (Some(window), Some(top_bar)) =
+                (window_for_drag.upgrade(), top_bar_for_drag.upgrade())
+            else {
+                candidate.set(false);
+                let _ = gesture.set_state(gtk::EventSequenceState::Denied);
+                return;
+            };
+
+            candidate
+                .set(track_info_top_bar_target(&window, &top_bar, start_x, start_y) == Some(false));
+            started.set(false);
+            origin.set((start_x, start_y));
+            *device_slot.borrow_mut() = gesture.device();
+            timestamp_slot.set(
+                gesture
+                    .last_event(None)
+                    .map(|event| event.time())
+                    .unwrap_or(gtk::gdk::CURRENT_TIME),
+            );
+        });
+    }
+
+    {
+        let candidate = Rc::clone(&drag_candidate);
+        let started = Rc::clone(&drag_started);
+        let origin = Rc::clone(&drag_origin);
+        let device_slot = Rc::clone(&drag_device);
+        let timestamp_slot = Rc::clone(&drag_timestamp);
+        let window_for_update = window.downgrade();
+
+        drag.connect_drag_update(move |gesture, offset_x, offset_y| {
+            const DRAG_THRESHOLD: f64 = 8.0;
+            if !candidate.get() || started.get() || offset_x.hypot(offset_y) < DRAG_THRESHOLD {
+                return;
+            }
+
+            let Some(window) = window_for_update.upgrade() else {
+                candidate.set(false);
+                return;
+            };
+            let device = device_slot.borrow().clone().or_else(|| gesture.device());
+            let Some(device) = device else {
+                candidate.set(false);
+                return;
+            };
+            let Some(surface) = window.surface() else {
+                candidate.set(false);
+                return;
+            };
+            let Some(toplevel) = surface.downcast_ref::<gtk::gdk::Toplevel>() else {
+                candidate.set(false);
+                return;
+            };
+
+            // Gesture coordinates are relative to GtkWindow, which shares the
+            // toplevel surface coordinate space used by GDK's begin_move().
+            let (start_x, start_y) = origin.get();
+            toplevel.begin_move(
+                &device,
+                gtk::gdk::BUTTON_PRIMARY as i32,
+                start_x,
+                start_y,
+                timestamp_slot.get(),
+            );
+            started.set(true);
+        });
+    }
+
+    let reset_drag = {
+        let candidate = Rc::clone(&drag_candidate);
+        let started = Rc::clone(&drag_started);
+        let device_slot = Rc::clone(&drag_device);
+        move || {
+            candidate.set(false);
+            started.set(false);
+            *device_slot.borrow_mut() = None;
+        }
     };
 
+    {
+        let reset = reset_drag.clone();
+        drag.connect_drag_end(move |_gesture, _offset_x, _offset_y| reset());
+    }
+    drag.connect_cancel(move |_gesture, _sequence| reset_drag());
+
+    // Both recognizers must observe the same press: click toggles maximization,
+    // while drag requests a move only after real pointer displacement.
+    click.group_with(&drag);
+    window.add_controller(click);
+    window.add_controller(drag);
+}
+
+/// Returns Some(false) only for a non-interactive point inside TopBar.
+/// Interactive children keep their own click behavior; points outside TopBar
+/// are rejected so the rest of TrackInfo never moves or maximizes the window.
+fn track_info_top_bar_target(
+    window: &adw::Window,
+    top_bar: &gtk::CenterBox,
+    x: f64,
+    y: f64,
+) -> Option<bool> {
+    let mut target = window.pick(x, y, gtk::PickFlags::DEFAULT)?;
+    let top_bar_widget: gtk::Widget = top_bar.clone().upcast();
+    let mut interactive = false;
+
     loop {
-        if target.is_focusable()
-            || target.is::<gtk::Button>()
+        if target.is::<gtk::Button>()
             || target.is::<gtk::Editable>()
             || target.is::<gtk::TextView>()
             || target.is::<gtk::Range>()
@@ -284,23 +424,17 @@ fn track_info_drag_target_is_interactive(root: &gtk::Box, x: f64, y: f64) -> boo
             || target.is::<gtk::Switch>()
             || target.is::<gtk::CheckButton>()
             || target.is::<gtk::MenuButton>()
+            || target.is_focusable()
         {
-            return true;
+            interactive = true;
         }
 
-        if let Some(label) = target.downcast_ref::<gtk::Label>() {
-            if label.is_selectable() {
-                return true;
-            }
+        if target == top_bar_widget {
+            return Some(interactive);
         }
 
-        let Some(parent) = target.parent() else {
-            break;
-        };
-        target = parent;
+        target = target.parent()?;
     }
-
-    false
 }
 
 fn create_info_grid() -> (gtk::ScrolledWindow, gtk::Grid) {
@@ -623,6 +757,95 @@ fn replace_track_info_page(container: &gtk::Box, content: gtk::ScrolledWindow) {
     }
     content.add_css_class("quiet-player-track-info-page");
     container.append(&content);
+}
+
+fn replace_track_info_box(container: &gtk::Box, content: gtk::Box) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+    content.add_css_class("quiet-player-track-info-cover-content");
+    container.append(&content);
+}
+
+fn build_cover_page_content(track: &TrackInfo) -> gtk::Box {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.set_hexpand(true);
+    content.set_vexpand(true);
+
+    if let Some(cover_path) = crate::media::artwork::extract_album_art(&track.path) {
+        let picture = gtk::Picture::for_filename(cover_path);
+        picture.set_can_shrink(true);
+        picture.set_content_fit(gtk::ContentFit::Contain);
+        picture.set_hexpand(true);
+        picture.set_vexpand(true);
+        picture.add_css_class("quiet-player-track-info-cover-image");
+        content.append(&picture);
+    } else {
+        let placeholder = gtk::Label::new(Some("Обкладинка відсутня"));
+        placeholder.set_hexpand(true);
+        placeholder.set_vexpand(true);
+        placeholder.set_halign(gtk::Align::Center);
+        placeholder.set_valign(gtk::Align::Center);
+        placeholder.add_css_class("quiet-player-track-info-cover-placeholder");
+        content.append(&placeholder);
+    }
+
+    content
+}
+
+fn read_track_lyrics(path: &std::path::Path) -> Option<String> {
+    let tagged_file = Probe::open(path).and_then(|probe| probe.read()).ok()?;
+
+    fn lyrics_from_tag(tag: &lofty::tag::Tag) -> Option<String> {
+        [ItemKey::Lyrics, ItemKey::UnsyncLyrics]
+            .into_iter()
+            .find_map(|key| {
+                tag.get_string(key)
+                    .map(str::trim)
+                    .filter(|lyrics| !lyrics.is_empty())
+                    .map(str::to_owned)
+            })
+    }
+
+    tagged_file
+        .primary_tag()
+        .and_then(lyrics_from_tag)
+        .or_else(|| tagged_file.tags().iter().find_map(lyrics_from_tag))
+}
+
+fn build_lyrics_page_content(track: &TrackInfo) -> gtk::Box {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.set_hexpand(true);
+    content.set_vexpand(true);
+
+    if let Some(lyrics) = read_track_lyrics(&track.path) {
+        let scrolled = gtk::ScrolledWindow::new();
+        scrolled.set_hexpand(true);
+        scrolled.set_vexpand(true);
+        scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scrolled.add_css_class("quiet-player-track-info-lyrics-scroll");
+
+        let text = gtk::TextView::new();
+        text.set_editable(false);
+        text.set_cursor_visible(false);
+        text.set_wrap_mode(gtk::WrapMode::WordChar);
+        text.set_hexpand(true);
+        text.set_vexpand(true);
+        text.add_css_class("quiet-player-track-info-lyrics-text");
+        text.buffer().set_text(&lyrics);
+        scrolled.set_child(Some(&text));
+        content.append(&scrolled);
+    } else {
+        let placeholder = gtk::Label::new(Some("Текст пісні відсутній"));
+        placeholder.set_hexpand(true);
+        placeholder.set_vexpand(true);
+        placeholder.set_halign(gtk::Align::Center);
+        placeholder.set_valign(gtk::Align::Center);
+        placeholder.add_css_class("quiet-player-track-info-lyrics-placeholder");
+        content.append(&placeholder);
+    }
+
+    content
 }
 
 fn format_size(bytes: u64) -> String {
