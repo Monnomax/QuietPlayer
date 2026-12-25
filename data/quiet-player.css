@@ -148,7 +148,7 @@ window.light .quiet-player-art-box {
 
 window.dark .quiet-player-search-entry {
     background-color: #282828;
-    margin-right: 60px;
+    margin-right: 20px;
 }
 
 window.light .quiet-player-search-entry {
@@ -1049,7 +1049,7 @@ button.quiet-player-track-context-menu-item {
 /* ---------------- Track Info: seamless surface and centered tabs ---------------- */
 
 /* Use one continuous surface throughout Track Info, in either color scheme. */
-window.dark.quiet-player-track-info-window,
+/* Keep the toplevel's native Adwaita shadow; flatten only its inner surfaces. */
 window.dark.quiet-player-track-info-window .quiet-player-track-info-root,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-header,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-tabs,
@@ -1063,7 +1063,6 @@ window.dark.quiet-player-track-info-window .quiet-player-track-info-artwork {
     box-shadow: none;
 }
 
-window.light.quiet-player-track-info-window,
 window.light.quiet-player-track-info-window .quiet-player-track-info-root,
 window.light.quiet-player-track-info-window .quiet-player-track-info-header,
 window.light.quiet-player-track-info-window .quiet-player-track-info-tabs,
@@ -1146,6 +1145,18 @@ window.light .quiet-player-track-info-footer {
     box-shadow: none;
 }
 
+.quiet-player-track-info-drag-handle {
+    min-width: 180px;
+    min-height: 36px;
+    padding: 0;
+    margin: 0;
+    color: transparent;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
 .quiet-player-track-info-footer-navigation,
 .quiet-player-track-info-footer-actions {
     border-spacing: 10px;
@@ -1156,3 +1167,73 @@ button.quiet-player-track-info-navigation-button {
     min-height: 36px;
     padding: 0;
 }
+
+/* -------- Track Info tabs: fully CSS-controlled StackSwitcher -------- */
+
+stackswitcher.quiet-player-track-info-switcher {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
+stackswitcher.quiet-player-track-info-switcher button {
+    min-width: 0;
+    min-height: 32px;
+    padding: 0 10px;
+    margin: 0 3px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+stackswitcher.quiet-player-track-info-switcher button label {
+    margin: 0;
+    padding: 0;
+}
+
+window.dark stackswitcher.quiet-player-track-info-switcher button {
+    color: #a6a6a6;
+    background-color: #282828;
+}
+
+window.light stackswitcher.quiet-player-track-info-switcher button {
+    color: #55555c;
+}
+
+window.dark stackswitcher.quiet-player-track-info-switcher button:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #e0e0e0;
+}
+
+window.light stackswitcher.quiet-player-track-info-switcher button:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+    color: #252529;
+}
+
+window.dark stackswitcher.quiet-player-track-info-switcher button:checked {
+    background-color: #3c3c3c;
+    color: #f0f0f0;
+}
+
+window.light stackswitcher.quiet-player-track-info-switcher button:checked {
+    background-color: #e8e4ee;
+    color: #252529;
+}
+
+window.dark stackswitcher.quiet-player-track-info-switcher button:checked:hover {
+    background-color: #38383f;
+}
+
+window.light stackswitcher.quiet-player-track-info-switcher button:checked:hover {
+    background-color: #ded9e8;
+}
+

@@ -81,6 +81,7 @@ pub fn present(
     // Use GTK's native tab buttons instead of custom, text-only ToggleButtons.
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
+    switcher.add_css_class("quiet-player-track-info-switcher");
     switcher.set_halign(gtk::Align::Center);
     tabs_bar.set_center_widget(Some(&switcher));
 
@@ -175,31 +176,66 @@ pub fn present(
         }
     });
 
-    let drag_handle = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    drag_handle.set_hexpand(true);
+    // Keep a neutral center spacer in the footer. Window movement is handled
+    // by a capture-phase gesture on the complete root surface below.
+    let drag_handle = gtk::Label::new(Some(" "));
+    drag_handle.set_size_request(180, 36);
+    drag_handle.set_halign(gtk::Align::Center);
+    drag_handle.set_valign(gtk::Align::Center);
+    drag_handle.set_can_target(true);
+    drag_handle.add_css_class("quiet-player-track-info-drag-handle");
 
     let move_gesture = gtk::GestureClick::new();
     move_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+    move_gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let drag_root = root.downgrade();
     let drag_window = window.downgrade();
     move_gesture.connect_pressed(move |gesture, _n_press, x, y| {
+        let Some(drag_root) = drag_root.upgrade() else {
+            return;
+        };
+
+        // Buttons, editable fields, sliders, scrollbars and selectable text
+        // retain their normal click/selection behavior.
+        if track_info_drag_target_is_interactive(&drag_root, x, y) {
+            gesture.set_state(gtk::EventSequenceState::Denied);
+            return;
+        }
+
         let Some(drag_window) = drag_window.upgrade() else {
             return;
         };
-        let Some(device) = gesture.device() else {
+        let Some(event) = gesture.last_event(None) else {
+            eprintln!("Track Info: немає GDK-події для початку переміщення");
             return;
         };
-        let timestamp = gesture
-            .last_event(None)
-            .map(|event| event.time())
-            .unwrap_or(gtk::gdk::CURRENT_TIME);
+        let Some(device) = event.device().or_else(|| gesture.device()) else {
+            eprintln!("Track Info: немає пристрою вказівника для початку переміщення");
+            return;
+        };
+        let Some((surface_x, surface_y)) = event.position() else {
+            eprintln!("Track Info: GDK не повернув координати поверхні");
+            return;
+        };
         let Some(surface) = drag_window.surface() else {
+            eprintln!("Track Info: вікно ще не має GDK surface");
             return;
         };
-        if let Some(toplevel) = surface.downcast_ref::<gtk::gdk::Toplevel>() {
-            toplevel.begin_move(&device, gtk::gdk::BUTTON_PRIMARY as i32, x, y, timestamp);
-        }
+        let Some(toplevel) = surface.downcast_ref::<gtk::gdk::Toplevel>() else {
+            eprintln!("Track Info: GDK surface не реалізує Toplevel");
+            return;
+        };
+
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        toplevel.begin_move(
+            &device,
+            gtk::gdk::BUTTON_PRIMARY as i32,
+            surface_x,
+            surface_y,
+            event.time(),
+        );
     });
-    drag_handle.add_controller(move_gesture);
+    root.add_controller(move_gesture);
 
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.add_css_class("quiet-player-track-info-footer-actions");
@@ -227,6 +263,44 @@ pub fn present(
 
     window.set_content(Some(&root));
     window.present();
+}
+
+/// Returns true when a primary-button press belongs to a control that must
+/// keep its own interaction. Non-focusable background/spacing areas remain
+/// available for moving the top-level window.
+fn track_info_drag_target_is_interactive(root: &gtk::Box, x: f64, y: f64) -> bool {
+    let Some(mut target) = root.pick(x, y, gtk::PickFlags::DEFAULT) else {
+        return false;
+    };
+
+    loop {
+        if target.is_focusable()
+            || target.is::<gtk::Button>()
+            || target.is::<gtk::Editable>()
+            || target.is::<gtk::TextView>()
+            || target.is::<gtk::Range>()
+            || target.is::<gtk::Scrollbar>()
+            || target.is::<gtk::DropDown>()
+            || target.is::<gtk::Switch>()
+            || target.is::<gtk::CheckButton>()
+            || target.is::<gtk::MenuButton>()
+        {
+            return true;
+        }
+
+        if let Some(label) = target.downcast_ref::<gtk::Label>() {
+            if label.is_selectable() {
+                return true;
+            }
+        }
+
+        let Some(parent) = target.parent() else {
+            break;
+        };
+        target = parent;
+    }
+
+    false
 }
 
 fn create_info_grid() -> (gtk::ScrolledWindow, gtk::Grid) {
