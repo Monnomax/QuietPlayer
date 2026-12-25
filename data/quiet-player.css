@@ -1078,9 +1078,9 @@ window.light.quiet-player-track-info-window .quiet-player-track-info-artwork {
 }
 
 .quiet-player-track-info-tabs {
-    min-height: 46px;
+    min-height: 0px;
     padding: 0;
-    margin: 0;
+    margin: 20px;
 }
 
 
@@ -1092,25 +1092,10 @@ window.light.quiet-player-track-info-window .quiet-player-track-info-artwork {
     box-shadow: none;
 }
 
-/* .quiet-player-track-info-header-fields-v1 */
-/* ---------------- Track Info: 100px artwork and search-like fields ---------------- */
-
-/* The image itself starts 20px from the left and top edges. */
-.quiet-player-track-info-header {
-    padding: 0;
-    border-spacing: 20px;
-}
-
-picture.quiet-player-track-info-artwork {
-    min-width: 100px;
-    min-height: 100px;
-    margin-left: 20px;
-    margin-top: 20px;
-}
 
 /* 130px caption column + 10px column gap = value fields start at x=140px. */
 .quiet-player-track-info-grid {
-    padding: 18px 12px 24px 0;
+    padding: 20px 20px 20px 0;
 }
 
 label.quiet-player-track-info-label {
@@ -1128,7 +1113,7 @@ entry.quiet-player-track-info-value-entry {
 }
 
 entry.quiet-player-track-info-number-entry {
-    min-width: 40px;
+    min-width: 60px;
     min-height: 34px;
     padding: 0;
     border-radius: 10px;
@@ -1155,15 +1140,15 @@ window.light .quiet-player-track-info-footer {
 }
 
 .quiet-player-track-info-footer {
-    min-height: 56px;
-    padding: 8px 16px;
+    min-height: 0px;
+    padding: 20px 20px;
     border: none;
     box-shadow: none;
 }
 
 .quiet-player-track-info-footer-navigation,
 .quiet-player-track-info-footer-actions {
-    border-spacing: 8px;
+    border-spacing: 10px;
 }
 
 button.quiet-player-track-info-navigation-button {
