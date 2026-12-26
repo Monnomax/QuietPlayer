@@ -350,6 +350,17 @@ impl MainBar {
         self.artwork.set_artwork(artwork_path, thumbnail.as_deref());
     }
 
+    /// Clear SearchEntry focus after a TrackList model refresh destroys a focused row widget.
+    pub fn clear_search_focus(&self, window: &adw::ApplicationWindow) {
+        let focus_is_search_entry = gtk::prelude::GtkWindowExt::focus(window)
+            .map(|focused| widget_is_inside_search_entry(&focused))
+            .unwrap_or(false);
+
+        if focus_is_search_entry {
+            gtk::prelude::GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
+        }
+    }
+
     pub fn clear_track_info(&self) {
         self.info.set_metadata("", "");
         self.artwork.set_artwork(None, None);

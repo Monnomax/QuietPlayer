@@ -508,6 +508,9 @@ fn show_window(
     );
     let side_bar_for_track_update = Rc::clone(&side_bar_slot);
     let library_info_for_track_update = Rc::clone(&library_info_slot);
+    let main_bar_for_track_update = Rc::clone(&main_bar_slot);
+    let controller_for_track_update = Rc::clone(&controller);
+    let window_for_track_update = window.downgrade();
     let on_tracks_updated: Rc<dyn Fn(Vec<TrackInfo>)> = Rc::new(move |tracks| {
         if let Some(side_bar) = side_bar_for_track_update.borrow().as_ref() {
             side_bar.set_tracks(&tracks);
@@ -515,6 +518,37 @@ fn show_window(
         if let Some(library_info) = library_info_for_track_update.borrow().as_ref() {
             library_info.set_summary(&LibrarySummary::from_tracks(&tracks));
         }
+
+        // If the edited file is currently playing, refresh MainBar metadata and artwork too.
+        if let Some(current_path) = controller_for_track_update.current_path() {
+            if tracks
+                .iter()
+                .any(|track| track.path.as_path() == current_path.as_path())
+            {
+                let metadata = read_track_metadata(&current_path);
+                let artwork_path = extract_album_art(&current_path);
+                if let Some(main_bar) = main_bar_for_track_update.borrow().as_ref() {
+                    main_bar.set_track_info(
+                        &metadata.title,
+                        &metadata.artist_album,
+                        artwork_path.as_deref(),
+                    );
+                }
+            }
+        }
+
+        // Rebuilding GtkListView rows can destroy the focused context-menu button.
+        // Clear SearchEntry focus after GTK has completed the model/focus transition.
+        let main_bar_for_focus = Rc::clone(&main_bar_for_track_update);
+        let window_for_focus = window_for_track_update.clone();
+        glib::idle_add_local_once(move || {
+            let Some(window) = window_for_focus.upgrade() else {
+                return;
+            };
+            if let Some(main_bar) = main_bar_for_focus.borrow().as_ref() {
+                main_bar.clear_search_focus(&window);
+            }
+        });
     });
     let track_list = TrackList::new(
         move |path, track_list_view_state| {
