@@ -65,7 +65,7 @@ impl TrackList {
         on_track_activated: F,
         on_track_info: Rc<
             dyn Fn(
-                TrackInfo,
+                Vec<TrackInfo>,
                 crate::track_info::TrackInfoNavigator,
                 crate::track_info::TrackInfoUpdateCallback,
                 bool,
@@ -166,6 +166,7 @@ impl TrackList {
             let tracks_for_info = Rc::clone(&tracks_for_context);
             let indices_for_info = Rc::clone(&indices_for_context);
             let callback_for_info = Rc::clone(&on_track_info_for_context);
+            let selection_for_info = selection_model_for_context.clone();
             let update_slot_for_info = Rc::clone(&track_info_update_slot_for_context);
             let popover_for_info = popover.downgrade();
             info_button.connect_clicked(move |_| {
@@ -179,6 +180,29 @@ impl TrackList {
                 };
                 let Some(track) = tracks_for_info.borrow().get(track_index).cloned() else {
                     return;
+                };
+                let selected_tracks = {
+                    let current_tracks = tracks_for_info.borrow();
+                    let visible_indices = indices_for_info.borrow();
+                    visible_indices
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(visible_position, selected_track_index)| {
+                            if selection_for_info.is_selected(visible_position as u32) {
+                                current_tracks.get(*selected_track_index).cloned()
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let selected_tracks = if selected_tracks
+                    .iter()
+                    .any(|selected_track| selected_track.path == track.path)
+                {
+                    selected_tracks
+                } else {
+                    vec![track.clone()]
                 };
                 if let Some(popover) = popover_for_info.upgrade() {
                     popover.popdown();
@@ -226,7 +250,7 @@ impl TrackList {
                     return;
                 };
                 callback_for_info(
-                    track,
+                    selected_tracks,
                     navigator,
                     on_track_updated,
                     initial_position > 0,

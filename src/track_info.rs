@@ -34,6 +34,215 @@ struct TrackDetailsEditValues {
     comment: String,
 }
 
+#[derive(Clone, Copy)]
+enum MultiTrackDetailsField {
+    Title,
+    Artist,
+    Album,
+    AlbumArtist,
+    Composer,
+    Genre,
+    Year,
+    TrackNumber,
+    TrackTotal,
+    DiscNumber,
+    DiscTotal,
+    Comment,
+}
+
+#[derive(Clone, Debug, Default)]
+struct MultiTrackDetailsPatch {
+    title: Option<Option<String>>,
+    artist: Option<Option<String>>,
+    album: Option<Option<String>>,
+    album_artist: Option<Option<String>>,
+    composer: Option<Option<String>>,
+    genre: Option<Option<String>>,
+    year: Option<Option<String>>,
+    track_number: Option<Option<String>>,
+    track_total: Option<Option<String>>,
+    disc_number: Option<Option<String>>,
+    disc_total: Option<Option<String>>,
+    comment: Option<Option<String>>,
+}
+
+impl MultiTrackDetailsPatch {
+    fn set(&mut self, field: MultiTrackDetailsField, value: Option<String>) {
+        let value = Some(value);
+        match field {
+            MultiTrackDetailsField::Title => self.title = value,
+            MultiTrackDetailsField::Artist => self.artist = value,
+            MultiTrackDetailsField::Album => self.album = value,
+            MultiTrackDetailsField::AlbumArtist => self.album_artist = value,
+            MultiTrackDetailsField::Composer => self.composer = value,
+            MultiTrackDetailsField::Genre => self.genre = value,
+            MultiTrackDetailsField::Year => self.year = value,
+            MultiTrackDetailsField::TrackNumber => self.track_number = value,
+            MultiTrackDetailsField::TrackTotal => self.track_total = value,
+            MultiTrackDetailsField::DiscNumber => self.disc_number = value,
+            MultiTrackDetailsField::DiscTotal => self.disc_total = value,
+            MultiTrackDetailsField::Comment => self.comment = value,
+        }
+    }
+
+    fn has_changes(&self) -> bool {
+        self.title.is_some()
+            || self.artist.is_some()
+            || self.album.is_some()
+            || self.album_artist.is_some()
+            || self.composer.is_some()
+            || self.genre.is_some()
+            || self.year.is_some()
+            || self.track_number.is_some()
+            || self.track_total.is_some()
+            || self.disc_number.is_some()
+            || self.disc_total.is_some()
+            || self.comment.is_some()
+    }
+}
+
+/// Open a focused Details editor for a multi-selection. Other TrackInfo tabs
+/// intentionally remain available only in the single-track editor.
+pub fn present_multiple_details(
+    application: &adw::Application,
+    tracks: &[TrackInfo],
+    on_track_updated: TrackInfoUpdateCallback,
+) {
+    if tracks.len() < 2 {
+        return;
+    }
+
+    let initial_values = match tracks
+        .iter()
+        .map(|track| read_track_details_edit_values(&track.path))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(values) => values,
+        Err(error) => {
+            show_multi_details_error(&error);
+            return;
+        }
+    };
+
+    let window = adw::Window::new();
+    window.set_application(Some(application));
+    window.set_title(Some("Інформація про вибрані треки"));
+    window.set_modal(false);
+    window.set_size_request(500, 650);
+    window.set_default_size(500, 650);
+    window.set_resizable(true);
+    window.add_css_class("quiet-player-track-info-window");
+
+    let style_manager = adw::StyleManager::default();
+    if style_manager.is_dark() {
+        window.add_css_class("dark");
+    } else {
+        window.add_css_class("light");
+    }
+    let weak_window = window.downgrade();
+    style_manager.connect_notify_local(Some("dark"), move |manager, _| {
+        if let Some(window) = weak_window.upgrade() {
+            if manager.is_dark() {
+                window.remove_css_class("light");
+                window.add_css_class("dark");
+            } else {
+                window.remove_css_class("dark");
+                window.add_css_class("light");
+            }
+        }
+    });
+
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    root.add_css_class("quiet-player-track-info-root");
+
+    let top_bar = gtk::CenterBox::new();
+    top_bar.set_hexpand(true);
+    top_bar.add_css_class("quiet-player-track-info-top-bar");
+    top_bar.add_css_class("quiet-player-track-info-tabs");
+    let title = gtk::Label::new(Some("Деталі"));
+    top_bar.set_center_widget(Some(&title));
+
+    let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content_bar.set_hexpand(true);
+    content_bar.set_vexpand(true);
+    content_bar.add_css_class("quiet-player-track-info-content-bar");
+
+    let save_button = gtk::Button::with_label("Зберегти");
+    save_button.add_css_class("suggested-action");
+    save_button.set_sensitive(false);
+    save_button.set_tooltip_text(Some(
+        "Застосувати змінені властивості до всіх вибраних треків",
+    ));
+    let patch_state = Rc::new(RefCell::new(MultiTrackDetailsPatch::default()));
+
+    let details_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    details_page.set_hexpand(true);
+    details_page.set_vexpand(true);
+    details_page.add_css_class("quiet-player-track-info-page");
+    replace_track_info_page(
+        &details_page,
+        build_multi_details_page(&initial_values, &patch_state, &save_button),
+    );
+    install_multi_details_editor_tracking(
+        &details_page,
+        Rc::clone(&patch_state),
+        save_button.clone(),
+    );
+    content_bar.append(&details_page);
+
+    let bottom_bar = gtk::CenterBox::new();
+    bottom_bar.set_hexpand(true);
+    bottom_bar.add_css_class("quiet-player-track-info-bottom-bar");
+    bottom_bar.add_css_class("quiet-player-track-info-footer");
+
+    let selection_label = gtk::Label::new(Some(&format!("Вибрано: {}", tracks.len())));
+    selection_label.add_css_class("quiet-player-track-info-label");
+
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.add_css_class("quiet-player-track-info-footer-actions");
+    let cancel_button = gtk::Button::with_label("Скасувати");
+    let cancel_window = window.clone();
+    cancel_button.connect_clicked(move |_| cancel_window.close());
+
+    let selected_tracks = tracks.to_vec();
+    let patch_for_save = Rc::clone(&patch_state);
+    let save_button_for_save = save_button.clone();
+    let on_track_updated_for_save = Rc::clone(&on_track_updated);
+    let window_for_save = window.downgrade();
+    save_button.connect_clicked(move |_| {
+        let patch = patch_for_save.borrow().clone();
+        if !patch.has_changes() {
+            return;
+        }
+        match save_multiple_track_details(&selected_tracks, &patch) {
+            Ok(updated_paths) => {
+                for path in updated_paths {
+                    on_track_updated_for_save(path);
+                }
+                *patch_for_save.borrow_mut() = MultiTrackDetailsPatch::default();
+                save_button_for_save.set_sensitive(false);
+            }
+            Err(error) => {
+                if let Some(window) = window_for_save.upgrade() {
+                    show_cover_error(&window, &error);
+                }
+            }
+        }
+    });
+
+    actions.append(&cancel_button);
+    actions.append(&save_button);
+    bottom_bar.set_start_widget(Some(&selection_label));
+    bottom_bar.set_end_widget(Some(&actions));
+
+    root.append(&top_bar);
+    root.append(&content_bar);
+    root.append(&bottom_bar);
+    install_track_info_window_interactions(&window, &top_bar);
+    window.set_content(Some(&root));
+    window.present();
+}
+
 pub fn present(
     application: &adw::Application,
     track: &TrackInfo,
@@ -2090,6 +2299,809 @@ fn update_track_details(audio_path: &Path, values: &TrackDetailsEditValues) -> R
         let _ = fs::remove_file(&temp_path);
     }
     result
+}
+
+fn show_multi_details_error(message: &str) {
+    let dialog = gtk::MessageDialog::new(
+        None::<&gtk::Window>,
+        gtk::DialogFlags::MODAL,
+        gtk::MessageType::Error,
+        gtk::ButtonsType::Close,
+        message,
+    );
+    dialog.connect_response(|dialog, _| dialog.close());
+    dialog.present();
+}
+
+fn read_track_details_edit_values(audio_path: &Path) -> Result<TrackDetailsEditValues, String> {
+    let tagged_file = lofty::read_from_path(audio_path).map_err(|error| {
+        format!(
+            "Не вдалося прочитати метадані {}: {error}",
+            audio_path.display()
+        )
+    })?;
+
+    let read_text = |keys: &[ItemKey]| {
+        first_details_tag_text(&tagged_file, keys)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let track_number = tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.track())
+        .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.track()));
+    let track_total = tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.track_total())
+        .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.track_total()));
+    let disc_number = tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.disk())
+        .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.disk()));
+    let disc_total = tagged_file
+        .primary_tag()
+        .and_then(|tag| tag.disk_total())
+        .or_else(|| tagged_file.tags().iter().find_map(|tag| tag.disk_total()));
+
+    Ok(TrackDetailsEditValues {
+        title: read_text(&[ItemKey::TrackTitle]),
+        artist: read_text(&[ItemKey::TrackArtist]),
+        album: read_text(&[ItemKey::AlbumTitle]),
+        album_artist: read_text(&[ItemKey::AlbumArtist]),
+        composer: read_text(&[ItemKey::Composer]),
+        genre: read_text(&[ItemKey::Genre]),
+        year: read_text(&[ItemKey::ReleaseDate, ItemKey::Year, ItemKey::RecordingDate]),
+        track_number: track_number
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        track_total: track_total
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        disc_number: disc_number
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        disc_total: disc_total
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        comment: read_text(&[ItemKey::Comment]),
+    })
+}
+
+fn common_multi_detail_text(values: Vec<String>) -> (String, bool) {
+    let Some(first) = values.first().cloned() else {
+        return (String::new(), false);
+    };
+    let mixed = values.iter().any(|value| value != &first);
+    (if mixed { String::new() } else { first }, mixed)
+}
+
+fn append_multi_detail_clear_button(
+    container: &gtk::Box,
+    entry: &gtk::Entry,
+    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
+    save_button: &gtk::Button,
+    field: MultiTrackDetailsField,
+) {
+    let clear_button = gtk::Button::with_label("×");
+    clear_button.set_has_frame(false);
+    clear_button.add_css_class("flat");
+    clear_button.set_tooltip_text(Some("Очистити це поле в усіх вибраних треках"));
+    let entry_for_clear = entry.clone();
+    let patch_for_clear = Rc::clone(patch_state);
+    let save_for_clear = save_button.clone();
+    clear_button.connect_clicked(move |_| {
+        entry_for_clear.set_text("");
+        entry_for_clear.set_placeholder_text(Some("Буде очищено"));
+        patch_for_clear.borrow_mut().set(field, None);
+        save_for_clear.set_sensitive(true);
+    });
+    container.append(&clear_button);
+}
+
+fn append_multi_detail_field(
+    grid: &gtk::Grid,
+    row: &mut i32,
+    title: &str,
+    value: &str,
+    mixed: bool,
+    field_class: &str,
+    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
+    save_button: &gtk::Button,
+    field: MultiTrackDetailsField,
+) {
+    let label = gtk::Label::new(Some(title));
+    label.set_xalign(1.0);
+    label.set_halign(gtk::Align::Fill);
+    label.set_valign(gtk::Align::Center);
+    label.set_size_request(130, -1);
+    label.set_width_chars(17);
+    label.set_max_width_chars(17);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_tooltip_text(Some(title));
+    label.add_css_class("quiet-player-track-info-label");
+    grid.attach(&label, 0, *row, 1, 1);
+
+    let values = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    values.set_hexpand(true);
+    let entry = gtk::Entry::new();
+    if !mixed {
+        entry.set_text(value);
+    } else {
+        entry.set_placeholder_text(Some("Різні значення"));
+        entry.set_tooltip_text(Some(
+            "Значення відрізняються. Не змінюється, доки не відредагуєш або не очистиш поле.",
+        ));
+    }
+    entry.set_editable(true);
+    entry.set_hexpand(true);
+    entry.set_valign(gtk::Align::Center);
+    entry.add_css_class("quiet-player-track-info-value-entry");
+    entry.add_css_class(field_class);
+    values.append(&entry);
+    if mixed {
+        append_multi_detail_clear_button(&values, &entry, patch_state, save_button, field);
+    }
+    grid.attach(&values, 1, *row, 1, 1);
+    *row += 1;
+}
+
+fn append_multi_detail_number_field(
+    grid: &gtk::Grid,
+    row: &mut i32,
+    title: &str,
+    field_prefix: &str,
+    current: &str,
+    current_mixed: bool,
+    total: &str,
+    total_mixed: bool,
+    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
+    save_button: &gtk::Button,
+    current_field: MultiTrackDetailsField,
+    total_field: MultiTrackDetailsField,
+) {
+    let label = gtk::Label::new(Some(title));
+    label.set_xalign(1.0);
+    label.set_halign(gtk::Align::Fill);
+    label.set_valign(gtk::Align::Center);
+    label.set_size_request(130, -1);
+    label.set_width_chars(17);
+    label.set_max_width_chars(17);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    label.set_tooltip_text(Some(title));
+    label.add_css_class("quiet-player-track-info-label");
+    grid.attach(&label, 0, *row, 1, 1);
+
+    let values = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    values.set_halign(gtk::Align::Start);
+    values.set_valign(gtk::Align::Center);
+
+    let current_entry = create_number_entry(current.parse::<u32>().ok());
+    if current_mixed {
+        current_entry.set_placeholder_text(Some("Різні значення"));
+        current_entry.set_size_request(120, 34);
+        current_entry.set_width_chars(14);
+        current_entry.set_max_width_chars(14);
+        current_entry.set_tooltip_text(Some(
+            "Різні значення. Не змінюється, доки не відредагуєш або не очистиш поле.",
+        ));
+    }
+    current_entry.add_css_class(&format!(
+        "quiet-player-track-info-details-{field_prefix}-current"
+    ));
+    values.append(&current_entry);
+    if current_mixed {
+        append_multi_detail_clear_button(
+            &values,
+            &current_entry,
+            patch_state,
+            save_button,
+            current_field,
+        );
+    }
+
+    let separator = gtk::Label::new(Some("/"));
+    separator.set_xalign(0.5);
+    separator.set_valign(gtk::Align::Center);
+    values.append(&separator);
+
+    let total_entry = create_number_entry(total.parse::<u32>().ok());
+    if total_mixed {
+        total_entry.set_placeholder_text(Some("Різні значення"));
+        total_entry.set_size_request(120, 34);
+        total_entry.set_width_chars(14);
+        total_entry.set_max_width_chars(14);
+        total_entry.set_tooltip_text(Some(
+            "Різні значення. Не змінюється, доки не відредагуєш або не очистиш поле.",
+        ));
+    }
+    total_entry.add_css_class(&format!(
+        "quiet-player-track-info-details-{field_prefix}-total"
+    ));
+    values.append(&total_entry);
+    if total_mixed {
+        append_multi_detail_clear_button(
+            &values,
+            &total_entry,
+            patch_state,
+            save_button,
+            total_field,
+        );
+    }
+
+    grid.attach(&values, 1, *row, 1, 1);
+    *row += 1;
+}
+
+fn build_multi_details_page(
+    values: &[TrackDetailsEditValues],
+    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
+    save_button: &gtk::Button,
+) -> gtk::ScrolledWindow {
+    let (scrolled, grid) = create_info_grid();
+    let mut row = 0;
+
+    macro_rules! append_text_field {
+        ($label:literal, $field:ident, $class:literal, $patch_field:ident) => {{
+            let (value, mixed) =
+                common_multi_detail_text(values.iter().map(|entry| entry.$field.clone()).collect());
+            append_multi_detail_field(
+                &grid,
+                &mut row,
+                $label,
+                &value,
+                mixed,
+                $class,
+                patch_state,
+                save_button,
+                MultiTrackDetailsField::$patch_field,
+            );
+        }};
+    }
+
+    append_text_field!(
+        "Пісня",
+        title,
+        "quiet-player-track-info-details-title",
+        Title
+    );
+    append_text_field!(
+        "Виконавець",
+        artist,
+        "quiet-player-track-info-details-artist",
+        Artist
+    );
+    append_text_field!(
+        "Альбом",
+        album,
+        "quiet-player-track-info-details-album",
+        Album
+    );
+    append_text_field!(
+        "Виконавець альбому",
+        album_artist,
+        "quiet-player-track-info-details-album-artist",
+        AlbumArtist
+    );
+    append_text_field!(
+        "Композитор",
+        composer,
+        "quiet-player-track-info-details-composer",
+        Composer
+    );
+    append_text_field!(
+        "Жанр",
+        genre,
+        "quiet-player-track-info-details-genre",
+        Genre
+    );
+    append_text_field!("Рік", year, "quiet-player-track-info-details-year", Year);
+
+    let (track_number, track_number_mixed) = common_multi_detail_text(
+        values
+            .iter()
+            .map(|entry| entry.track_number.clone())
+            .collect(),
+    );
+    let (track_total, track_total_mixed) = common_multi_detail_text(
+        values
+            .iter()
+            .map(|entry| entry.track_total.clone())
+            .collect(),
+    );
+    append_multi_detail_number_field(
+        &grid,
+        &mut row,
+        "Номер треку",
+        "track-number",
+        &track_number,
+        track_number_mixed,
+        &track_total,
+        track_total_mixed,
+        patch_state,
+        save_button,
+        MultiTrackDetailsField::TrackNumber,
+        MultiTrackDetailsField::TrackTotal,
+    );
+
+    let (disc_number, disc_number_mixed) = common_multi_detail_text(
+        values
+            .iter()
+            .map(|entry| entry.disc_number.clone())
+            .collect(),
+    );
+    let (disc_total, disc_total_mixed) = common_multi_detail_text(
+        values
+            .iter()
+            .map(|entry| entry.disc_total.clone())
+            .collect(),
+    );
+    append_multi_detail_number_field(
+        &grid,
+        &mut row,
+        "Номер диску",
+        "disc-number",
+        &disc_number,
+        disc_number_mixed,
+        &disc_total,
+        disc_total_mixed,
+        patch_state,
+        save_button,
+        MultiTrackDetailsField::DiscNumber,
+        MultiTrackDetailsField::DiscTotal,
+    );
+
+    append_text_field!(
+        "Коментар",
+        comment,
+        "quiet-player-track-info-details-comment",
+        Comment
+    );
+    scrolled
+}
+
+fn install_multi_details_editor_tracking(
+    details_page: &gtk::Box,
+    patch_state: Rc<RefCell<MultiTrackDetailsPatch>>,
+    save_button: gtk::Button,
+) {
+    let fields = [
+        (
+            "quiet-player-track-info-details-title",
+            MultiTrackDetailsField::Title,
+        ),
+        (
+            "quiet-player-track-info-details-artist",
+            MultiTrackDetailsField::Artist,
+        ),
+        (
+            "quiet-player-track-info-details-album",
+            MultiTrackDetailsField::Album,
+        ),
+        (
+            "quiet-player-track-info-details-album-artist",
+            MultiTrackDetailsField::AlbumArtist,
+        ),
+        (
+            "quiet-player-track-info-details-composer",
+            MultiTrackDetailsField::Composer,
+        ),
+        (
+            "quiet-player-track-info-details-genre",
+            MultiTrackDetailsField::Genre,
+        ),
+        (
+            "quiet-player-track-info-details-year",
+            MultiTrackDetailsField::Year,
+        ),
+        (
+            "quiet-player-track-info-details-track-number-current",
+            MultiTrackDetailsField::TrackNumber,
+        ),
+        (
+            "quiet-player-track-info-details-track-number-total",
+            MultiTrackDetailsField::TrackTotal,
+        ),
+        (
+            "quiet-player-track-info-details-disc-number-current",
+            MultiTrackDetailsField::DiscNumber,
+        ),
+        (
+            "quiet-player-track-info-details-disc-number-total",
+            MultiTrackDetailsField::DiscTotal,
+        ),
+        (
+            "quiet-player-track-info-details-comment",
+            MultiTrackDetailsField::Comment,
+        ),
+    ];
+
+    let page_widget: gtk::Widget = details_page.clone().upcast();
+    for (field_class, field) in fields {
+        let Some(entry) = find_details_entry(&page_widget, field_class) else {
+            continue;
+        };
+        let patch_for_entry = Rc::clone(&patch_state);
+        let save_for_entry = save_button.clone();
+        entry.connect_changed(move |entry| {
+            let value = normalized_detail_text(entry.text().as_str());
+            patch_for_entry.borrow_mut().set(field, value);
+            save_for_entry.set_sensitive(patch_for_entry.borrow().has_changes());
+        });
+    }
+}
+
+fn update_track_details_patch_file(
+    audio_path: &Path,
+    patch: &MultiTrackDetailsPatch,
+) -> Result<(), String> {
+    let audio_path = fs::canonicalize(audio_path)
+        .map_err(|error| format!("Не вдалося визначити шлях до аудіофайлу: {error}"))?;
+    let temp_path = create_details_temp_path(&audio_path)?;
+
+    let result = (|| {
+        let mut tagged_file = lofty::read_from_path(&temp_path)
+            .map_err(|error| format!("Не вдалося прочитати метадані аудіофайлу: {error}"))?;
+        let mut detail_keys = Vec::new();
+        if patch.title.is_some() {
+            detail_keys.push(ItemKey::TrackTitle);
+        }
+        if patch.artist.is_some() {
+            detail_keys.push(ItemKey::TrackArtist);
+        }
+        if patch.album.is_some() {
+            detail_keys.push(ItemKey::AlbumTitle);
+        }
+        if patch.album_artist.is_some() {
+            detail_keys.push(ItemKey::AlbumArtist);
+        }
+        if patch.composer.is_some() {
+            detail_keys.push(ItemKey::Composer);
+        }
+        if patch.genre.is_some() {
+            detail_keys.push(ItemKey::Genre);
+        }
+        if patch.year.is_some() {
+            detail_keys.extend([ItemKey::ReleaseDate, ItemKey::Year, ItemKey::RecordingDate]);
+        }
+        if patch.track_number.is_some() {
+            detail_keys.push(ItemKey::TrackNumber);
+        }
+        if patch.track_total.is_some() {
+            detail_keys.push(ItemKey::TrackTotal);
+        }
+        if patch.disc_number.is_some() {
+            detail_keys.push(ItemKey::DiscNumber);
+        }
+        if patch.disc_total.is_some() {
+            detail_keys.push(ItemKey::DiscTotal);
+        }
+        if patch.comment.is_some() {
+            detail_keys.push(ItemKey::Comment);
+        }
+        if detail_keys.is_empty() {
+            return Ok(());
+        }
+
+        let mut tag_types_to_update: Vec<_> = tagged_file
+            .tags()
+            .iter()
+            .filter(|tag| detail_keys.iter().any(|key| tag.get(*key).is_some()))
+            .map(|tag| tag.tag_type())
+            .collect();
+        let primary_tag_type = tagged_file.primary_tag_type();
+        let write_tag_type = if tagged_file.tag_support(primary_tag_type).is_writable() {
+            primary_tag_type
+        } else {
+            tagged_file
+                .tags()
+                .iter()
+                .map(|tag| tag.tag_type())
+                .find(|tag_type| tagged_file.tag_support(*tag_type).is_writable())
+                .ok_or_else(|| {
+                    "Формат цього аудіофайлу не має доступного для запису тегу.".to_owned()
+                })?
+        };
+        if !tag_types_to_update.contains(&write_tag_type) {
+            tag_types_to_update.push(write_tag_type);
+        }
+        for tag_type in &tag_types_to_update {
+            if !tagged_file.tag_support(*tag_type).is_writable() {
+                return Err(
+                    "Один із тегів зі зміненими властивостями не підтримує запис змін.".to_owned(),
+                );
+            }
+        }
+        if tagged_file.tag(write_tag_type).is_none() {
+            tagged_file.insert_tag(Tag::new(write_tag_type));
+        }
+        for tag_type in &tag_types_to_update {
+            if let Some(tag) = tagged_file.tag_mut(*tag_type) {
+                for key in &detail_keys {
+                    tag.remove_key(*key);
+                }
+            }
+        }
+        let tag = tagged_file
+            .tag_mut(write_tag_type)
+            .ok_or_else(|| "Не вдалося підготувати тег для запису метаданих.".to_owned())?;
+
+        if let Some(value) = &patch.title {
+            insert_optional_detail_text(tag, ItemKey::TrackTitle, value.clone(), "Пісня")?;
+        }
+        if let Some(value) = &patch.artist {
+            insert_optional_detail_text(tag, ItemKey::TrackArtist, value.clone(), "Виконавець")?;
+        }
+        if let Some(value) = &patch.album {
+            insert_optional_detail_text(tag, ItemKey::AlbumTitle, value.clone(), "Альбом")?;
+        }
+        if let Some(value) = &patch.album_artist {
+            insert_optional_detail_text(
+                tag,
+                ItemKey::AlbumArtist,
+                value.clone(),
+                "Виконавець альбому",
+            )?;
+        }
+        if let Some(value) = &patch.composer {
+            insert_optional_detail_text(tag, ItemKey::Composer, value.clone(), "Композитор")?;
+        }
+        if let Some(value) = &patch.genre {
+            insert_optional_detail_text(tag, ItemKey::Genre, value.clone(), "Жанр")?;
+        }
+        if let Some(value) = &patch.year {
+            if let Some(year) = value.clone() {
+                let inserted = tag.insert_text(ItemKey::RecordingDate, year.clone())
+                    || tag.insert_text(ItemKey::Year, year.clone())
+                    || tag.insert_text(ItemKey::ReleaseDate, year);
+                if !inserted {
+                    return Err("Формат цього аудіофайлу не підтримує запис поля «Рік».".to_owned());
+                }
+            }
+        }
+        if let Some(value) = &patch.track_number {
+            let number = parse_detail_number(value.as_deref().unwrap_or_default(), "Номер треку")?;
+            insert_optional_detail_number(tag, ItemKey::TrackNumber, number, "Номер треку")?;
+        }
+        if let Some(value) = &patch.track_total {
+            let number = parse_detail_number(
+                value.as_deref().unwrap_or_default(),
+                "Загальна кількість треків",
+            )?;
+            insert_optional_detail_number(
+                tag,
+                ItemKey::TrackTotal,
+                number,
+                "Загальна кількість треків",
+            )?;
+        }
+        if let Some(value) = &patch.disc_number {
+            let number = parse_detail_number(value.as_deref().unwrap_or_default(), "Номер диску")?;
+            insert_optional_detail_number(tag, ItemKey::DiscNumber, number, "Номер диску")?;
+        }
+        if let Some(value) = &patch.disc_total {
+            let number = parse_detail_number(
+                value.as_deref().unwrap_or_default(),
+                "Загальна кількість дисків",
+            )?;
+            insert_optional_detail_number(
+                tag,
+                ItemKey::DiscTotal,
+                number,
+                "Загальна кількість дисків",
+            )?;
+        }
+        if let Some(value) = &patch.comment {
+            insert_optional_detail_text(tag, ItemKey::Comment, value.clone(), "Коментар")?;
+        }
+
+        tagged_file
+            .save_to_path(&temp_path, WriteOptions::default())
+            .map_err(|error| format!("Не вдалося записати метадані аудіофайлу: {error}"))?;
+        let verification = lofty::read_from_path(&temp_path)
+            .map_err(|error| format!("Не вдалося перевірити оновлені метадані: {error}"))?;
+
+        macro_rules! verify_text {
+            ($patch_field:ident, $keys:expr, $label:literal) => {
+                if let Some(expected) = &patch.$patch_field {
+                    if first_details_tag_text(&verification, $keys) != expected.as_deref() {
+                        return Err(format!(
+                            "Перевірка не підтвердила збереження поля «{}».",
+                            $label
+                        ));
+                    }
+                }
+            };
+        }
+        verify_text!(title, &[ItemKey::TrackTitle], "Пісня");
+        verify_text!(artist, &[ItemKey::TrackArtist], "Виконавець");
+        verify_text!(album, &[ItemKey::AlbumTitle], "Альбом");
+        verify_text!(album_artist, &[ItemKey::AlbumArtist], "Виконавець альбому");
+        verify_text!(composer, &[ItemKey::Composer], "Композитор");
+        verify_text!(genre, &[ItemKey::Genre], "Жанр");
+        verify_text!(
+            year,
+            &[ItemKey::ReleaseDate, ItemKey::Year, ItemKey::RecordingDate],
+            "Рік"
+        );
+        verify_text!(comment, &[ItemKey::Comment], "Коментар");
+
+        if let Some(expected) = &patch.track_number {
+            let expected =
+                parse_detail_number(expected.as_deref().unwrap_or_default(), "Номер треку")?;
+            let actual = verification
+                .primary_tag()
+                .and_then(|tag| tag.track())
+                .or_else(|| verification.tags().iter().find_map(|tag| tag.track()));
+            if actual != expected {
+                return Err("Перевірка не підтвердила збереження номера треку.".to_owned());
+            }
+        }
+        if let Some(expected) = &patch.track_total {
+            let expected = parse_detail_number(
+                expected.as_deref().unwrap_or_default(),
+                "Загальна кількість треків",
+            )?;
+            let actual = verification
+                .primary_tag()
+                .and_then(|tag| tag.track_total())
+                .or_else(|| verification.tags().iter().find_map(|tag| tag.track_total()));
+            if actual != expected {
+                return Err(
+                    "Перевірка не підтвердила збереження загальної кількості треків.".to_owned(),
+                );
+            }
+        }
+        if let Some(expected) = &patch.disc_number {
+            let expected =
+                parse_detail_number(expected.as_deref().unwrap_or_default(), "Номер диску")?;
+            let actual = verification
+                .primary_tag()
+                .and_then(|tag| tag.disk())
+                .or_else(|| verification.tags().iter().find_map(|tag| tag.disk()));
+            if actual != expected {
+                return Err("Перевірка не підтвердила збереження номера диску.".to_owned());
+            }
+        }
+        if let Some(expected) = &patch.disc_total {
+            let expected = parse_detail_number(
+                expected.as_deref().unwrap_or_default(),
+                "Загальна кількість дисків",
+            )?;
+            let actual = verification
+                .primary_tag()
+                .and_then(|tag| tag.disk_total())
+                .or_else(|| verification.tags().iter().find_map(|tag| tag.disk_total()));
+            if actual != expected {
+                return Err(
+                    "Перевірка не підтвердила збереження загальної кількості дисків.".to_owned(),
+                );
+            }
+        }
+
+        fs::rename(&temp_path, &audio_path)
+            .map_err(|error| format!("Не вдалося замінити тимчасовий аудіофайл: {error}"))?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+fn cleanup_multi_details_temps(
+    prepared: &[(PathBuf, PathBuf, Option<PathBuf>)],
+    keep_backups: &[PathBuf],
+) {
+    for (_, staging_path, backup_path) in prepared {
+        let _ = fs::remove_file(staging_path);
+        if let Some(backup_path) = backup_path {
+            if !keep_backups.iter().any(|path| path == backup_path) {
+                let _ = fs::remove_file(backup_path);
+            }
+        }
+    }
+}
+
+/// Prepare and verify every selected file before replacing any original.
+/// Backups allow already-replaced files to be restored if a later rename fails.
+fn save_multiple_track_details(
+    tracks: &[TrackInfo],
+    patch: &MultiTrackDetailsPatch,
+) -> Result<Vec<PathBuf>, String> {
+    if !patch.has_changes() {
+        return Ok(Vec::new());
+    }
+
+    let mut prepared = Vec::<(PathBuf, PathBuf, Option<PathBuf>)>::new();
+    for track in tracks {
+        let original_path = fs::canonicalize(&track.path).map_err(|error| {
+            cleanup_multi_details_temps(&prepared, &[]);
+            format!(
+                "Не вдалося визначити шлях до {}: {error}",
+                track.path.display()
+            )
+        })?;
+        if prepared.iter().any(|(path, _, _)| path == &original_path) {
+            continue;
+        }
+
+        let staging_path = match create_details_temp_path(&original_path) {
+            Ok(path) => path,
+            Err(error) => {
+                cleanup_multi_details_temps(&prepared, &[]);
+                return Err(error);
+            }
+        };
+
+        let prepare_result = update_track_details_patch_file(&staging_path, patch);
+        if let Err(error) = prepare_result {
+            let _ = fs::remove_file(&staging_path);
+            cleanup_multi_details_temps(&prepared, &[]);
+            return Err(format!(
+                "Не вдалося підготувати {}: {error}",
+                original_path.display()
+            ));
+        }
+        prepared.push((original_path, staging_path, None));
+    }
+
+    if prepared.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    for index in 0..prepared.len() {
+        let original_path = prepared[index].0.clone();
+        match create_details_temp_path(&original_path) {
+            Ok(backup_path) => prepared[index].2 = Some(backup_path),
+            Err(error) => {
+                cleanup_multi_details_temps(&prepared, &[]);
+                return Err(error);
+            }
+        }
+    }
+
+    let mut replaced_count = 0_usize;
+    for index in 0..prepared.len() {
+        let (original_path, staging_path, _) = &prepared[index];
+        if let Err(rename_error) = fs::rename(staging_path, original_path) {
+            let mut retained_backups = Vec::new();
+            let mut rollback_errors = Vec::new();
+            for (rollback_original, _, backup_path) in prepared[..replaced_count].iter().rev() {
+                if let Some(backup_path) = backup_path {
+                    if let Err(error) = fs::copy(backup_path, rollback_original) {
+                        retained_backups.push(backup_path.clone());
+                        rollback_errors.push(format!(
+                            "{} ({error}; резервна копія: {})",
+                            rollback_original.display(),
+                            backup_path.display()
+                        ));
+                    }
+                }
+            }
+            let failed_path = original_path.display().to_string();
+            cleanup_multi_details_temps(&prepared, &retained_backups);
+            let mut message = format!("Не вдалося замінити файл {failed_path}: {rename_error}.");
+            if rollback_errors.is_empty() {
+                message.push_str(" Попередні файли відновлено з резервних копій.");
+            } else {
+                message.push_str(&format!(
+                    " Не вдалося автоматично відновити: {}.",
+                    rollback_errors.join("; ")
+                ));
+            }
+            return Err(message);
+        }
+        replaced_count += 1;
+    }
+
+    let updated_paths = prepared
+        .iter()
+        .map(|(original_path, _, _)| original_path.clone())
+        .collect::<Vec<_>>();
+    cleanup_multi_details_temps(&prepared, &[]);
+    Ok(updated_paths)
 }
 
 fn refresh_lyrics_page(

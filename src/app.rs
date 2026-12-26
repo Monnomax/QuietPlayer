@@ -488,22 +488,30 @@ fn show_window(
     let track_info_application = app.clone();
     let on_track_info: Rc<
         dyn Fn(
-            TrackInfo,
+            Vec<TrackInfo>,
             crate::track_info::TrackInfoNavigator,
             crate::track_info::TrackInfoUpdateCallback,
             bool,
             bool,
         ),
     > = Rc::new(
-        move |track, navigator, on_track_updated, can_previous, can_next| {
-            crate::track_info::present(
-                &track_info_application,
-                &track,
-                navigator,
-                on_track_updated,
-                can_previous,
-                can_next,
-            );
+        move |selected_tracks, navigator, on_track_updated, can_previous, can_next| {
+            if selected_tracks.len() > 1 {
+                crate::track_info::present_multiple_details(
+                    &track_info_application,
+                    &selected_tracks,
+                    on_track_updated,
+                );
+            } else if let Some(track) = selected_tracks.first() {
+                crate::track_info::present(
+                    &track_info_application,
+                    track,
+                    navigator,
+                    on_track_updated,
+                    can_previous,
+                    can_next,
+                );
+            }
         },
     );
     let side_bar_for_track_update = Rc::clone(&side_bar_slot);
