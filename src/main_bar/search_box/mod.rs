@@ -19,7 +19,8 @@ impl SearchBox {
         entry.add_css_class("quiet-player-search-entry");
         entry.set_focus_on_click(true);
         entry.set_placeholder_text(Some("Пошук"));
-        entry.set_halign(gtk::Align::Center);
+        entry.set_hexpand(true);
+        entry.set_halign(gtk::Align::Fill);
         entry.set_valign(gtk::Align::Center);
         root.append(&entry);
 

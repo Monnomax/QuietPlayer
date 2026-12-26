@@ -94,7 +94,7 @@ window.light .quiet-player-main-bar {
 }
 
 window.dark .quiet-player-info-box {
-    background-color: #202020;
+    background-color: #282828;
 }
 
 window.light .quiet-player-info-box {
@@ -137,7 +137,7 @@ window.light .quiet-player-info-box label.quiet-player-info-details {
 }
 
 window.dark .quiet-player-art-box {
-    background-color: #202020;
+    background-color: #282828;
 }
 
 window.light .quiet-player-art-box {
@@ -147,13 +147,13 @@ window.light .quiet-player-art-box {
 /* ----------------------------- SearchBox ---------------------------- */
 
 window.dark .quiet-player-search-entry {
-    background-color: #202020;
-    margin-right: 20px;
+    background-color: #282828;
+    margin-right: 60px;
 }
 
 window.light .quiet-player-search-entry {
     background-color: #eeeeee;
-    margin-right: 20px;
+    margin-right: 60px;
 }
 
 /* ----------------------------- Separators --------------------------- */
@@ -164,7 +164,7 @@ window.light .quiet-player-search-entry {
 }
 
 window.dark .quiet-player-panel-separator {
-    background-color: #202020;
+    background-color: #282828;
 }
 
 window.light .quiet-player-panel-separator {
@@ -501,7 +501,7 @@ window.light .quiet-player-column-header .quiet-player-column-sort-icon {
 }
 
 window.dark .quiet-player-column-separator {
-    background-color: #202020;
+    background-color: #282828;
 }
 
 window.light .quiet-player-column-separator {
@@ -806,9 +806,9 @@ window.light.quiet-player-equalizer-window {
     min-height: 60px;
 }
 
-.quiet-player-search-entry {
+/*.quiet-player-search-entry {
     min-width: 260px;
-}
+}*/
 
 /* SideBar and bottom toolbar. */
 .quiet-player-side-bar {
@@ -1135,7 +1135,7 @@ entry.quiet-player-track-info-number-entry {
 }
 
 window.dark entry.quiet-player-track-info-value-entry {
-    background-color: #202020;
+    background-color: #282828;
     color: #aaaaaa;
 }
 
@@ -1206,7 +1206,7 @@ stackswitcher.quiet-player-track-info-switcher button label {
 
 window.dark stackswitcher.quiet-player-track-info-switcher button {
     color: #a6a6a6;
-    background-color: #202020;
+    background-color: #282828;
 }
 
 window.light stackswitcher.quiet-player-track-info-switcher button {
@@ -1293,7 +1293,7 @@ textview.quiet-player-track-info-lyrics-text {
 
 window.dark textview.quiet-player-track-info-lyrics-text {
     color: #e0e0e0;
-    background-color: #202020;
+    background-color: #282828;
 }
 
 window.light textview.quiet-player-track-info-lyrics-text {
