@@ -1472,6 +1472,19 @@ fn build_multi_cover_page(
     (content, preview, status)
 }
 
+fn has_embedded_cover(audio_path: &Path) -> Result<bool, String> {
+    let tagged_file = lofty::read_from_path(audio_path).map_err(|error| {
+        format!(
+            "Не вдалося прочитати метадані {}: {error}",
+            audio_path.display()
+        )
+    })?;
+    let tag = tagged_file
+        .primary_tag()
+        .or_else(|| tagged_file.first_tag());
+    Ok(tag.and_then(selected_cover).is_some())
+}
+
 fn cleanup_multi_cover_temps(
     prepared: &[(PathBuf, PathBuf, Option<PathBuf>)],
     keep_backups: &[PathBuf],
@@ -1490,7 +1503,7 @@ fn cleanup_multi_cover_temps(
 /// Backups make it possible to restore files if a later replacement fails.
 fn save_multiple_track_covers(
     tracks: &[PathBuf],
-    picture: &Picture,
+    picture: Option<Picture>,
 ) -> Result<Vec<PathBuf>, String> {
     let mut prepared = Vec::<(PathBuf, PathBuf, Option<PathBuf>)>::new();
 
@@ -1506,6 +1519,18 @@ fn save_multiple_track_covers(
             continue;
         }
 
+        // During deletion, skip files that do not currently contain a visible cover.
+        if picture.is_none() {
+            match has_embedded_cover(&original_path) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    cleanup_multi_cover_temps(&prepared, &[]);
+                    return Err(error);
+                }
+            }
+        }
+
         let staging_path = match create_cover_temp_path(&original_path) {
             Ok(path) => path,
             Err(error) => {
@@ -1516,7 +1541,7 @@ fn save_multiple_track_covers(
 
         // update_embedded_cover performs the same write-and-verify sequence as
         // single-track editing, but targets this staging copy rather than the original.
-        if let Err(error) = update_embedded_cover(&staging_path, Some(picture.clone())) {
+        if let Err(error) = update_embedded_cover(&staging_path, picture.clone()) {
             let _ = fs::remove_file(&staging_path);
             cleanup_multi_cover_temps(&prepared, &[]);
             return Err(format!(
@@ -1528,7 +1553,12 @@ fn save_multiple_track_covers(
     }
 
     if prepared.is_empty() {
-        return Err("Немає доступних файлів для зміни обкладинки.".to_owned());
+        let message = if picture.is_none() {
+            "У вибраних файлах немає вбудованих обкладинок для видалення."
+        } else {
+            "Немає доступних файлів для зміни обкладинки."
+        };
+        return Err(message.to_owned());
     }
 
     for index in 0..prepared.len() {
@@ -1590,6 +1620,7 @@ fn report_multi_cover_success(
     status_label: Option<&gtk::Label>,
     preview_box: Option<&gtk::Box>,
     preview_path: &Path,
+    success_message: &'static str,
 ) {
     let count = updated_paths.len();
 
@@ -1597,7 +1628,7 @@ fn report_multi_cover_success(
         replace_track_info_box(preview_box, build_cover_page_content_for_path(preview_path));
     }
     if let Some(status_label) = status_label {
-        status_label.set_text(&format!("Обкладинку застосовано до {count} треків."));
+        status_label.set_text(&format!("{success_message} {count} треків."));
     }
 
     let remaining = Rc::new(RefCell::new(updated_paths.into_iter()));
@@ -1620,6 +1651,7 @@ fn start_multi_cover_save_job<F>(
     preview_path: PathBuf,
     on_track_updated: TrackInfoUpdateCallback,
     busy: Rc<Cell<bool>>,
+    success_message: &'static str,
     job: F,
 ) where
     F: FnOnce() -> Result<Vec<PathBuf>, String> + Send + 'static,
@@ -1629,7 +1661,7 @@ fn start_multi_cover_save_job<F>(
         return;
     }
     busy.set(true);
-    status_label.set_text("Застосовую обкладинку до вибраних треків…");
+    status_label.set_text("Обробляю обкладинки вибраних треків…");
 
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -1651,6 +1683,7 @@ fn start_multi_cover_save_job<F>(
                     status.as_ref(),
                     preview.as_ref(),
                     &preview_path,
+                    success_message,
                 );
                 gtk::glib::ControlFlow::Break
             }
@@ -1695,8 +1728,12 @@ fn install_multi_cover_context_menu(
     menu.add_css_class("quiet-player-track-info-cover-menu-content");
     let open_button = gtk::Button::new();
     let paste_button = gtk::Button::new();
-    for (button, title) in [(&open_button, "Відкрити"), (&paste_button, "Вставити")]
-    {
+    let delete_button = gtk::Button::new();
+    for (button, title) in [
+        (&open_button, "Відкрити"),
+        (&paste_button, "Вставити"),
+        (&delete_button, "Видалити"),
+    ] {
         let label = gtk::Label::new(Some(title));
         label.set_xalign(0.0);
         label.set_halign(gtk::Align::Fill);
@@ -1766,9 +1803,10 @@ fn install_multi_cover_context_menu(
                             preview_path,
                             Rc::clone(&callback),
                             Rc::clone(&busy),
+                            "Обкладинку застосовано до",
                             move || {
                                 read_picture_file(&image_path).and_then(|picture| {
-                                    save_multiple_track_covers(&tracks, &picture)
+                                    save_multiple_track_covers(&tracks, Some(picture))
                                 })
                             },
                         );
@@ -1783,7 +1821,7 @@ fn install_multi_cover_context_menu(
 
     let popover_weak = popover.downgrade();
     let window_weak_for_paste = window.downgrade();
-    let selected_tracks_for_paste = selected_tracks;
+    let selected_tracks_for_paste = selected_tracks.clone();
     let on_track_updated_for_paste = Rc::clone(&on_track_updated);
     let status_for_paste = status_label.downgrade();
     let preview_for_paste = preview_box.downgrade();
@@ -1845,15 +1883,87 @@ fn install_multi_cover_context_menu(
                 preview_path,
                 Rc::clone(&callback),
                 Rc::clone(&busy),
+                "Обкладинку застосовано до",
                 move || {
                     let mut cursor = Cursor::new(png_bytes);
                     let mut picture = Picture::from_reader(&mut cursor)
                         .map_err(|error| format!("Не вдалося підготувати зображення: {error}"))?;
                     picture.set_pic_type(PictureType::CoverFront);
-                    save_multiple_track_covers(&tracks, &picture)
+                    save_multiple_track_covers(&tracks, Some(picture))
                 },
             );
         });
+    });
+
+    let popover_weak = popover.downgrade();
+    let window_weak_for_delete = window.downgrade();
+    let selected_tracks_for_delete = selected_tracks;
+    let on_track_updated_for_delete = Rc::clone(&on_track_updated);
+    let status_for_delete = status_label.downgrade();
+    let preview_for_delete = preview_box.downgrade();
+    let busy_for_delete = Rc::clone(&busy);
+    delete_button.connect_clicked(move |_| {
+        if let Some(popover) = popover_weak.upgrade() {
+            popover.popdown();
+        }
+        let Some(window) = window_weak_for_delete.upgrade() else {
+            return;
+        };
+
+        let tracks = selected_tracks_for_delete
+            .iter()
+            .map(|track| track.path.clone())
+            .collect::<Vec<_>>();
+        let Some(preview_path) = tracks.first().cloned() else {
+            show_cover_error(&window, "Не знайдено вибраних аудіофайлів.");
+            return;
+        };
+
+        let prompt = format!(
+            "Вбудовані обкладинки буде видалено з усіх {} вибраних треків. Продовжити?",
+            tracks.len()
+        );
+        let dialog = gtk::MessageDialog::new(
+            Some(&window),
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Warning,
+            gtk::ButtonsType::YesNo,
+            &prompt,
+        );
+        dialog.set_title(Some("Видалити обкладинки?"));
+
+        let window_weak = window.downgrade();
+        let status_weak = status_for_delete.clone();
+        let preview_weak = preview_for_delete.clone();
+        let callback = Rc::clone(&on_track_updated_for_delete);
+        let busy = Rc::clone(&busy_for_delete);
+        dialog.connect_response(move |dialog, response| {
+            dialog.close();
+            if response != gtk::ResponseType::Yes {
+                return;
+            }
+
+            let (Some(window), Some(status), Some(preview_box)) = (
+                window_weak.upgrade(),
+                status_weak.upgrade(),
+                preview_weak.upgrade(),
+            ) else {
+                return;
+            };
+
+            let tracks = tracks.clone();
+            start_multi_cover_save_job(
+                &window,
+                &preview_box,
+                &status,
+                preview_path.clone(),
+                Rc::clone(&callback),
+                Rc::clone(&busy),
+                "Обкладинку видалено з",
+                move || save_multiple_track_covers(&tracks, None),
+            );
+        });
+        dialog.present();
     });
 
     // The popup belongs to the Cover page, including its empty-state area.
