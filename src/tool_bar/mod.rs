@@ -1,3 +1,4 @@
+pub mod add_files;
 pub mod library_info;
 
 use adw::gtk;

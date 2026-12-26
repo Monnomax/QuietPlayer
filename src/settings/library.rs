@@ -154,7 +154,8 @@ fn load_sources() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     for uri in contents.lines().filter(|line| !line.trim().is_empty()) {
         if let Some(path) = gio::File::for_uri(uri).path() {
-            if path.is_dir() && !paths.iter().any(|existing| existing == &path) {
+            if (path.is_dir() || path.is_file()) && !paths.iter().any(|existing| existing == &path)
+            {
                 paths.push(path);
             }
         }

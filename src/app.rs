@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1047,6 +1047,37 @@ fn show_window(
         }
     });
     tool_bar.panel().append(&sidebar_toggle_button);
+
+    let window_for_add_sources = window.downgrade();
+    let on_sources_selected: Rc<dyn Fn(Vec<PathBuf>)> =
+        Rc::new(
+            move |paths| match crate::media::library::add_library_sources(&paths) {
+                Ok(added) => {
+                    if added > 0 {
+                        eprintln!(
+                        "Quiet Player: додано джерел до фонотеки: {added}; запускається оновлення."
+                    );
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Quiet Player: не вдалося додати джерела до фонотеки: {error}");
+                    if let Some(window) = window_for_add_sources.upgrade() {
+                        let dialog = gtk::MessageDialog::new(
+                            Some(&window),
+                            gtk::DialogFlags::MODAL,
+                            gtk::MessageType::Error,
+                            gtk::ButtonsType::Close,
+                            &error,
+                        );
+                        dialog.set_title(Some("Не вдалося додати до фонотеки"));
+                        dialog.connect_response(|dialog, _| dialog.close());
+                        dialog.present();
+                    }
+                }
+            },
+        );
+    let add_files_button = crate::tool_bar::add_files::build_button(&window, on_sources_selected);
+    tool_bar.panel().append(&add_files_button);
 
     let sidebar_template_icon_file = gio::File::for_path(
         Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -89,15 +89,29 @@ where
     let mut seen = HashSet::new();
 
     for source in load_sources() {
-        collect_audio_files(&source, &mut paths, &mut seen, &mut |discovered| {
-            if discovered % 32 == 0 {
-                report(ScanProgress {
-                    phase: ScanPhase::Discovering,
-                    discovered,
-                    ..ScanProgress::default()
-                });
+        if source.is_dir() {
+            collect_audio_files(&source, &mut paths, &mut seen, &mut |discovered| {
+                if discovered % 32 == 0 {
+                    report(ScanProgress {
+                        phase: ScanPhase::Discovering,
+                        discovered,
+                        ..ScanProgress::default()
+                    });
+                }
+            });
+        } else if source.is_file() && is_supported_audio_file(&source) {
+            let unique_path = fs::canonicalize(&source).unwrap_or(source);
+            if seen.insert(unique_path.clone()) {
+                paths.push(unique_path);
+                if paths.len() % 32 == 0 {
+                    report(ScanProgress {
+                        phase: ScanPhase::Discovering,
+                        discovered: paths.len(),
+                        ..ScanProgress::default()
+                    });
+                }
             }
-        });
+        }
     }
 
     paths.sort_by_key(|path| path.to_string_lossy().to_lowercase());
@@ -170,6 +184,56 @@ pub fn library_sources_modified() -> Option<SystemTime> {
     fs::metadata(sources_file())
         .and_then(|metadata| metadata.modified())
         .ok()
+}
+
+/// Add local audio files and/or folders to the persistent library source list.
+pub fn add_library_sources(paths: &[PathBuf]) -> Result<usize, String> {
+    let mut sources = load_sources();
+    let mut added = 0_usize;
+
+    for requested in paths {
+        let path = fs::canonicalize(requested).map_err(|error| {
+            format!(
+                "Не вдалося відкрити вибраний шлях '{}': {error}",
+                requested.display()
+            )
+        })?;
+        if !(path.is_dir() || (path.is_file() && is_supported_audio_file(&path))) {
+            continue;
+        }
+        if !sources.iter().any(|existing| existing == &path) {
+            sources.push(path);
+            added += 1;
+        }
+    }
+
+    if added == 0 {
+        return Ok(0);
+    }
+
+    save_library_sources(&sources)
+        .map_err(|error| format!("Не вдалося зберегти список джерел фонотеки: {error}"))?;
+    Ok(added)
+}
+
+fn save_library_sources(paths: &[PathBuf]) -> std::io::Result<()> {
+    let path = sources_file();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let temporary = path.with_extension(format!("txt.{}.tmp", std::process::id()));
+    let contents = paths
+        .iter()
+        .map(|source| gio::File::for_path(source).uri().to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&temporary, contents)?;
+    if let Err(error) = fs::rename(&temporary, &path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
 }
 
 // quiet-player-library-cache-v1
@@ -380,7 +444,8 @@ fn load_sources() -> Vec<PathBuf> {
         let Some(path) = gio::File::for_uri(uri).path() else {
             continue;
         };
-        if path.is_dir() && !paths.iter().any(|existing| existing == &path) {
+        let valid_source = path.is_dir() || (path.is_file() && is_supported_audio_file(&path));
+        if valid_source && !paths.iter().any(|existing| existing == &path) {
             paths.push(path);
         }
     }
