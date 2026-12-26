@@ -1,9 +1,11 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::media::library::TrackInfo;
 use adw::gtk;
@@ -36,14 +38,12 @@ struct TrackDetailsEditValues {
 
 #[derive(Clone, Copy)]
 enum MultiTrackDetailsField {
-    Title,
     Artist,
     Album,
     AlbumArtist,
     Composer,
     Genre,
     Year,
-    TrackNumber,
     TrackTotal,
     DiscNumber,
     DiscTotal,
@@ -70,14 +70,12 @@ impl MultiTrackDetailsPatch {
     fn set(&mut self, field: MultiTrackDetailsField, value: Option<String>) {
         let value = Some(value);
         match field {
-            MultiTrackDetailsField::Title => self.title = value,
             MultiTrackDetailsField::Artist => self.artist = value,
             MultiTrackDetailsField::Album => self.album = value,
             MultiTrackDetailsField::AlbumArtist => self.album_artist = value,
             MultiTrackDetailsField::Composer => self.composer = value,
             MultiTrackDetailsField::Genre => self.genre = value,
             MultiTrackDetailsField::Year => self.year = value,
-            MultiTrackDetailsField::TrackNumber => self.track_number = value,
             MultiTrackDetailsField::TrackTotal => self.track_total = value,
             MultiTrackDetailsField::DiscNumber => self.disc_number = value,
             MultiTrackDetailsField::DiscTotal => self.disc_total = value,
@@ -159,8 +157,6 @@ pub fn present_multiple_details(
     top_bar.set_hexpand(true);
     top_bar.add_css_class("quiet-player-track-info-top-bar");
     top_bar.add_css_class("quiet-player-track-info-tabs");
-    let title = gtk::Label::new(Some("Деталі"));
-    top_bar.set_center_widget(Some(&title));
 
     let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content_bar.set_hexpand(true);
@@ -179,16 +175,43 @@ pub fn present_multiple_details(
     details_page.set_hexpand(true);
     details_page.set_vexpand(true);
     details_page.add_css_class("quiet-player-track-info-page");
-    replace_track_info_page(
-        &details_page,
-        build_multi_details_page(&initial_values, &patch_state, &save_button),
-    );
+    replace_track_info_page(&details_page, build_multi_details_page(&initial_values));
     install_multi_details_editor_tracking(
         &details_page,
         Rc::clone(&patch_state),
         save_button.clone(),
     );
-    content_bar.append(&details_page);
+
+    let stack = gtk::Stack::new();
+    stack.set_hexpand(true);
+    stack.set_vexpand(true);
+    stack.add_css_class("quiet-player-track-info-stack");
+    stack.add_titled(&details_page, Some("details"), "Деталі");
+
+    let cover_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    cover_page.set_hexpand(true);
+    cover_page.set_vexpand(true);
+    cover_page.add_css_class("quiet-player-track-info-page");
+    let (cover_content, cover_preview, cover_status) =
+        build_multi_cover_page(tracks.len(), &tracks[0].path);
+    cover_page.append(&cover_content);
+    stack.add_titled(&cover_page, Some("cover"), "Обкладинка");
+
+    let switcher = gtk::StackSwitcher::new();
+    switcher.set_stack(Some(&stack));
+    switcher.add_css_class("quiet-player-track-info-switcher");
+    switcher.set_halign(gtk::Align::Center);
+    top_bar.set_center_widget(Some(&switcher));
+    content_bar.append(&stack);
+
+    install_multi_cover_context_menu(
+        &window,
+        &cover_page,
+        cover_preview,
+        tracks.to_vec(),
+        cover_status,
+        Rc::clone(&on_track_updated),
+    );
 
     let bottom_bar = gtk::CenterBox::new();
     bottom_bar.set_hexpand(true);
@@ -1402,6 +1425,483 @@ fn read_picture_file(path: &Path) -> Result<Picture, String> {
     Ok(picture)
 }
 
+fn build_multi_cover_page(
+    track_count: usize,
+    preview_path: &Path,
+) -> (gtk::Box, gtk::Box, gtk::Label) {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.set_hexpand(true);
+    content.set_vexpand(true);
+    content.set_halign(gtk::Align::Fill);
+    content.set_valign(gtk::Align::Center);
+    content.set_margin_top(20);
+    content.set_margin_bottom(20);
+    content.set_margin_start(20);
+    content.set_margin_end(20);
+    content.add_css_class("quiet-player-track-info-cover-content");
+
+    let title = gtk::Label::new(Some(&format!(
+        "Обкладинка для {track_count} вибраних треків"
+    )));
+    title.set_halign(gtk::Align::Center);
+    title.set_wrap(true);
+    title.add_css_class("quiet-player-track-info-value");
+    content.append(&title);
+
+    let preview_title = gtk::Label::new(Some("Поточна обкладинка першого вибраного треку"));
+    preview_title.set_halign(gtk::Align::Center);
+    preview_title.add_css_class("quiet-player-track-info-label");
+    content.append(&preview_title);
+
+    let preview = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    preview.set_hexpand(true);
+    preview.set_vexpand(true);
+    preview.set_size_request(260, 260);
+    preview.add_css_class("quiet-player-track-info-cover-preview");
+    preview.append(&build_cover_page_content_for_path(preview_path));
+    content.append(&preview);
+
+    let status = gtk::Label::new(Some(
+        "Натисни ПКМ, щоб вибрати зображення або вставити його з буфера обміну.",
+    ));
+    status.set_halign(gtk::Align::Center);
+    status.set_wrap(true);
+    status.add_css_class("quiet-player-track-info-cover-placeholder");
+    content.append(&status);
+
+    (content, preview, status)
+}
+
+fn cleanup_multi_cover_temps(
+    prepared: &[(PathBuf, PathBuf, Option<PathBuf>)],
+    keep_backups: &[PathBuf],
+) {
+    for (_, staging_path, backup_path) in prepared {
+        let _ = fs::remove_file(staging_path);
+        if let Some(backup_path) = backup_path {
+            if !keep_backups.iter().any(|path| path == backup_path) {
+                let _ = fs::remove_file(backup_path);
+            }
+        }
+    }
+}
+
+/// Prepare every cover-updated file first; only then replace originals.
+/// Backups make it possible to restore files if a later replacement fails.
+fn save_multiple_track_covers(
+    tracks: &[PathBuf],
+    picture: &Picture,
+) -> Result<Vec<PathBuf>, String> {
+    let mut prepared = Vec::<(PathBuf, PathBuf, Option<PathBuf>)>::new();
+
+    for track_path in tracks {
+        let original_path = fs::canonicalize(track_path).map_err(|error| {
+            cleanup_multi_cover_temps(&prepared, &[]);
+            format!(
+                "Не вдалося визначити шлях до {}: {error}",
+                track_path.display()
+            )
+        })?;
+        if prepared.iter().any(|(path, _, _)| path == &original_path) {
+            continue;
+        }
+
+        let staging_path = match create_cover_temp_path(&original_path) {
+            Ok(path) => path,
+            Err(error) => {
+                cleanup_multi_cover_temps(&prepared, &[]);
+                return Err(error);
+            }
+        };
+
+        // update_embedded_cover performs the same write-and-verify sequence as
+        // single-track editing, but targets this staging copy rather than the original.
+        if let Err(error) = update_embedded_cover(&staging_path, Some(picture.clone())) {
+            let _ = fs::remove_file(&staging_path);
+            cleanup_multi_cover_temps(&prepared, &[]);
+            return Err(format!(
+                "Не вдалося підготувати обкладинку для {}: {error}",
+                original_path.display()
+            ));
+        }
+        prepared.push((original_path, staging_path, None));
+    }
+
+    if prepared.is_empty() {
+        return Err("Немає доступних файлів для зміни обкладинки.".to_owned());
+    }
+
+    for index in 0..prepared.len() {
+        let original_path = prepared[index].0.clone();
+        match create_cover_temp_path(&original_path) {
+            Ok(backup_path) => prepared[index].2 = Some(backup_path),
+            Err(error) => {
+                cleanup_multi_cover_temps(&prepared, &[]);
+                return Err(error);
+            }
+        }
+    }
+
+    let mut replaced_count = 0_usize;
+    for index in 0..prepared.len() {
+        let (original_path, staging_path, _) = &prepared[index];
+        if let Err(rename_error) = fs::rename(staging_path, original_path) {
+            let mut retained_backups = Vec::new();
+            let mut rollback_errors = Vec::new();
+            for (rollback_original, _, backup_path) in prepared[..replaced_count].iter().rev() {
+                if let Some(backup_path) = backup_path {
+                    if let Err(error) = fs::copy(backup_path, rollback_original) {
+                        retained_backups.push(backup_path.clone());
+                        rollback_errors.push(format!(
+                            "{} ({error}; резервна копія: {})",
+                            rollback_original.display(),
+                            backup_path.display()
+                        ));
+                    }
+                }
+            }
+            let failed_path = original_path.display().to_string();
+            cleanup_multi_cover_temps(&prepared, &retained_backups);
+            let mut message = format!("Не вдалося замінити файл {failed_path}: {rename_error}.");
+            if rollback_errors.is_empty() {
+                message.push_str(" Попередні файли відновлено з резервних копій.");
+            } else {
+                message.push_str(&format!(
+                    " Не вдалося автоматично відновити: {}.",
+                    rollback_errors.join("; ")
+                ));
+            }
+            return Err(message);
+        }
+        replaced_count += 1;
+    }
+
+    let updated_paths = prepared
+        .iter()
+        .map(|(original_path, _, _)| original_path.clone())
+        .collect::<Vec<_>>();
+    cleanup_multi_cover_temps(&prepared, &[]);
+    Ok(updated_paths)
+}
+
+fn report_multi_cover_success(
+    updated_paths: Vec<PathBuf>,
+    on_track_updated: &TrackInfoUpdateCallback,
+    status_label: Option<&gtk::Label>,
+    preview_box: Option<&gtk::Box>,
+    preview_path: &Path,
+) {
+    let count = updated_paths.len();
+
+    if let Some(preview_box) = preview_box {
+        replace_track_info_box(preview_box, build_cover_page_content_for_path(preview_path));
+    }
+    if let Some(status_label) = status_label {
+        status_label.set_text(&format!("Обкладинку застосовано до {count} треків."));
+    }
+
+    let remaining = Rc::new(RefCell::new(updated_paths.into_iter()));
+    let callback = Rc::clone(on_track_updated);
+    gtk::glib::idle_add_local(move || {
+        let next_path = { remaining.borrow_mut().next() };
+        if let Some(path) = next_path {
+            callback(path);
+            gtk::glib::ControlFlow::Continue
+        } else {
+            gtk::glib::ControlFlow::Break
+        }
+    });
+}
+
+fn start_multi_cover_save_job<F>(
+    window: &adw::Window,
+    preview_box: &gtk::Box,
+    status_label: &gtk::Label,
+    preview_path: PathBuf,
+    on_track_updated: TrackInfoUpdateCallback,
+    busy: Rc<Cell<bool>>,
+    job: F,
+) where
+    F: FnOnce() -> Result<Vec<PathBuf>, String> + Send + 'static,
+{
+    if busy.get() {
+        status_label.set_text("Застосування обкладинки вже виконується.");
+        return;
+    }
+    busy.set(true);
+    status_label.set_text("Застосовую обкладинку до вибраних треків…");
+
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(job());
+    });
+
+    let window_weak = window.downgrade();
+    let preview_weak = preview_box.downgrade();
+    let status_weak = status_label.downgrade();
+    gtk::glib::timeout_add_local(Duration::from_millis(100), move || {
+        match receiver.try_recv() {
+            Ok(Ok(updated_paths)) => {
+                busy.set(false);
+                let preview = preview_weak.upgrade();
+                let status = status_weak.upgrade();
+                report_multi_cover_success(
+                    updated_paths,
+                    &on_track_updated,
+                    status.as_ref(),
+                    preview.as_ref(),
+                    &preview_path,
+                );
+                gtk::glib::ControlFlow::Break
+            }
+            Ok(Err(error)) => {
+                busy.set(false);
+                if let Some(status) = status_weak.upgrade() {
+                    status.set_text("Не вдалося застосувати обкладинку.");
+                }
+                if let Some(window) = window_weak.upgrade() {
+                    show_cover_error(&window, &error);
+                }
+                gtk::glib::ControlFlow::Break
+            }
+            Err(TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+            Err(TryRecvError::Disconnected) => {
+                busy.set(false);
+                if let Some(status) = status_weak.upgrade() {
+                    status.set_text("Фонове збереження обкладинки перервалося.");
+                }
+                if let Some(window) = window_weak.upgrade() {
+                    show_cover_error(&window, "Фонове завдання завершилося без результату.");
+                }
+                gtk::glib::ControlFlow::Break
+            }
+        }
+    });
+}
+
+fn install_multi_cover_context_menu(
+    window: &adw::Window,
+    cover_page: &gtk::Box,
+    preview_box: gtk::Box,
+    selected_tracks: Vec<TrackInfo>,
+    status_label: gtk::Label,
+    on_track_updated: TrackInfoUpdateCallback,
+) {
+    let popover = gtk::Popover::new();
+    popover.set_has_arrow(false);
+    popover.add_css_class("quiet-player-track-info-cover-menu");
+
+    let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    menu.add_css_class("quiet-player-track-info-cover-menu-content");
+    let open_button = gtk::Button::new();
+    let paste_button = gtk::Button::new();
+    for (button, title) in [(&open_button, "Відкрити"), (&paste_button, "Вставити")]
+    {
+        let label = gtk::Label::new(Some(title));
+        label.set_xalign(0.0);
+        label.set_halign(gtk::Align::Fill);
+        label.set_hexpand(true);
+        button.set_child(Some(&label));
+        button.set_hexpand(true);
+        button.set_halign(gtk::Align::Fill);
+        button.add_css_class("flat");
+        button.add_css_class("quiet-player-track-info-cover-menu-item");
+        menu.append(button);
+    }
+    popover.set_child(Some(&menu));
+    popover.set_parent(window);
+
+    let busy = Rc::new(Cell::new(false));
+
+    let popover_weak = popover.downgrade();
+    let window_weak_for_open = window.downgrade();
+    let selected_tracks_for_open = selected_tracks.clone();
+    let on_track_updated_for_open = Rc::clone(&on_track_updated);
+    let status_for_open = status_label.downgrade();
+    let preview_for_open = preview_box.downgrade();
+    let busy_for_open = Rc::clone(&busy);
+    open_button.connect_clicked(move |_| {
+        if let Some(popover) = popover_weak.upgrade() {
+            popover.popdown();
+        }
+        let Some(window) = window_weak_for_open.upgrade() else {
+            return;
+        };
+        let chooser = gtk::FileChooserNative::new(
+            Some("Вибрати обкладинку для вибраних треків"),
+            Some(&window),
+            gtk::FileChooserAction::Open,
+            Some("Відкрити"),
+            Some("Скасувати"),
+        );
+        chooser.set_modal(true);
+        add_cover_image_filter(&chooser);
+
+        let window_weak = window.downgrade();
+        let tracks = selected_tracks_for_open
+            .iter()
+            .map(|track| track.path.clone())
+            .collect::<Vec<_>>();
+        let preview_path = tracks.first().cloned();
+        let callback = Rc::clone(&on_track_updated_for_open);
+        let status = status_for_open.clone();
+        let preview = preview_for_open.clone();
+        let busy = Rc::clone(&busy_for_open);
+        let keep_alive = Rc::new(RefCell::new(Some(chooser.clone())));
+        let keep_alive_for_response = Rc::clone(&keep_alive);
+        chooser.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Accept {
+                if let (Some(image_path), Some(preview_path)) = (
+                    dialog.file().and_then(|file| file.path()),
+                    preview_path.clone(),
+                ) {
+                    if let (Some(window), Some(status), Some(preview_box)) =
+                        (window_weak.upgrade(), status.upgrade(), preview.upgrade())
+                    {
+                        let tracks = tracks.clone();
+                        start_multi_cover_save_job(
+                            &window,
+                            &preview_box,
+                            &status,
+                            preview_path,
+                            Rc::clone(&callback),
+                            Rc::clone(&busy),
+                            move || {
+                                read_picture_file(&image_path).and_then(|picture| {
+                                    save_multiple_track_covers(&tracks, &picture)
+                                })
+                            },
+                        );
+                    }
+                }
+            }
+            dialog.destroy();
+            keep_alive_for_response.borrow_mut().take();
+        });
+        chooser.show();
+    });
+
+    let popover_weak = popover.downgrade();
+    let window_weak_for_paste = window.downgrade();
+    let selected_tracks_for_paste = selected_tracks;
+    let on_track_updated_for_paste = Rc::clone(&on_track_updated);
+    let status_for_paste = status_label.downgrade();
+    let preview_for_paste = preview_box.downgrade();
+    let busy_for_paste = Rc::clone(&busy);
+    paste_button.connect_clicked(move |_| {
+        if let Some(popover) = popover_weak.upgrade() {
+            popover.popdown();
+        }
+        let Some(window) = window_weak_for_paste.upgrade() else {
+            return;
+        };
+        let clipboard = gtk::prelude::WidgetExt::display(&window).clipboard();
+        let window_weak = window.downgrade();
+        let tracks = selected_tracks_for_paste
+            .iter()
+            .map(|track| track.path.clone())
+            .collect::<Vec<_>>();
+        let preview_path = tracks.first().cloned();
+        let callback = Rc::clone(&on_track_updated_for_paste);
+        let status = status_for_paste.clone();
+        let preview = preview_for_paste.clone();
+        let busy = Rc::clone(&busy_for_paste);
+        clipboard.read_texture_async(None::<&gtk::gio::Cancellable>, move |clipboard_result| {
+            let Some(window) = window_weak.upgrade() else {
+                return;
+            };
+            let texture = match clipboard_result {
+                Ok(Some(texture)) => texture,
+                Ok(None) => {
+                    show_cover_error(&window, "У буфері обміну немає зображення.");
+                    return;
+                }
+                Err(error) => {
+                    show_cover_error(
+                        &window,
+                        &format!("Не вдалося прочитати зображення з буфера обміну: {error}"),
+                    );
+                    return;
+                }
+            };
+
+            let Some(preview_path) = preview_path.clone() else {
+                show_cover_error(&window, "Не знайдено вибраних аудіофайлів.");
+                return;
+            };
+            let Some(status) = status.upgrade() else {
+                return;
+            };
+            let Some(preview_box) = preview.upgrade() else {
+                return;
+            };
+
+            let png_bytes = texture.save_to_png_bytes().as_ref().to_vec();
+            let tracks = tracks.clone();
+            start_multi_cover_save_job(
+                &window,
+                &preview_box,
+                &status,
+                preview_path,
+                Rc::clone(&callback),
+                Rc::clone(&busy),
+                move || {
+                    let mut cursor = Cursor::new(png_bytes);
+                    let mut picture = Picture::from_reader(&mut cursor)
+                        .map_err(|error| format!("Не вдалося підготувати зображення: {error}"))?;
+                    picture.set_pic_type(PictureType::CoverFront);
+                    save_multiple_track_covers(&tracks, &picture)
+                },
+            );
+        });
+    });
+
+    // The popup belongs to the Cover page, including its empty-state area.
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_SECONDARY);
+    gesture.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let window_weak = window.downgrade();
+    let page_weak = cover_page.downgrade();
+    let popover_weak = popover.downgrade();
+    gesture.connect_pressed(move |gesture, _press_count, x, y| {
+        let (Some(window), Some(page), Some(popover)) = (
+            window_weak.upgrade(),
+            page_weak.upgrade(),
+            popover_weak.upgrade(),
+        ) else {
+            return;
+        };
+        let Some(mut target) = window.pick(x, y, gtk::PickFlags::DEFAULT) else {
+            return;
+        };
+        let page_widget: gtk::Widget = page.clone().upcast();
+        let mut inside_page = false;
+        loop {
+            if target == page_widget {
+                inside_page = true;
+                break;
+            }
+            let Some(parent) = target.parent() else {
+                break;
+            };
+            target = parent;
+        }
+        if !inside_page {
+            return;
+        }
+
+        let _ = gesture.set_state(gtk::EventSequenceState::Claimed);
+        popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(
+            x.round() as i32,
+            y.round() as i32,
+            1,
+            1,
+        )));
+        popover.popup();
+    });
+    window.add_controller(gesture);
+}
+
 fn show_cover_error(window: &adw::Window, message: &str) {
     let dialog = gtk::MessageDialog::new(
         Some(window),
@@ -2376,29 +2876,6 @@ fn common_multi_detail_text(values: Vec<String>) -> (String, bool) {
     (if mixed { String::new() } else { first }, mixed)
 }
 
-fn append_multi_detail_clear_button(
-    container: &gtk::Box,
-    entry: &gtk::Entry,
-    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
-    save_button: &gtk::Button,
-    field: MultiTrackDetailsField,
-) {
-    let clear_button = gtk::Button::with_label("×");
-    clear_button.set_has_frame(false);
-    clear_button.add_css_class("flat");
-    clear_button.set_tooltip_text(Some("Очистити це поле в усіх вибраних треках"));
-    let entry_for_clear = entry.clone();
-    let patch_for_clear = Rc::clone(patch_state);
-    let save_for_clear = save_button.clone();
-    clear_button.connect_clicked(move |_| {
-        entry_for_clear.set_text("");
-        entry_for_clear.set_placeholder_text(Some("Буде очищено"));
-        patch_for_clear.borrow_mut().set(field, None);
-        save_for_clear.set_sensitive(true);
-    });
-    container.append(&clear_button);
-}
-
 fn append_multi_detail_field(
     grid: &gtk::Grid,
     row: &mut i32,
@@ -2406,9 +2883,6 @@ fn append_multi_detail_field(
     value: &str,
     mixed: bool,
     field_class: &str,
-    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
-    save_button: &gtk::Button,
-    field: MultiTrackDetailsField,
 ) {
     let label = gtk::Label::new(Some(title));
     label.set_xalign(1.0);
@@ -2422,15 +2896,13 @@ fn append_multi_detail_field(
     label.add_css_class("quiet-player-track-info-label");
     grid.attach(&label, 0, *row, 1, 1);
 
-    let values = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    values.set_hexpand(true);
     let entry = gtk::Entry::new();
     if !mixed {
         entry.set_text(value);
     } else {
         entry.set_placeholder_text(Some("Різні значення"));
         entry.set_tooltip_text(Some(
-            "Значення відрізняються. Не змінюється, доки не відредагуєш або не очистиш поле.",
+            "Значення відрізняються. Поле не зміниться, доки не введеш нове значення.",
         ));
     }
     entry.set_editable(true);
@@ -2438,11 +2910,14 @@ fn append_multi_detail_field(
     entry.set_valign(gtk::Align::Center);
     entry.add_css_class("quiet-player-track-info-value-entry");
     entry.add_css_class(field_class);
-    values.append(&entry);
-    if mixed {
-        append_multi_detail_clear_button(&values, &entry, patch_state, save_button, field);
+
+    // Track title is per-file identity; it must not be mass-overwritten.
+    if field_class == "quiet-player-track-info-details-title" {
+        entry.set_sensitive(false);
+        entry.set_tooltip_text(Some("Назва пісні не редагується в множинному режимі."));
     }
-    grid.attach(&values, 1, *row, 1, 1);
+
+    grid.attach(&entry, 1, *row, 1, 1);
     *row += 1;
 }
 
@@ -2455,10 +2930,6 @@ fn append_multi_detail_number_field(
     current_mixed: bool,
     total: &str,
     total_mixed: bool,
-    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
-    save_button: &gtk::Button,
-    current_field: MultiTrackDetailsField,
-    total_field: MultiTrackDetailsField,
 ) {
     let label = gtk::Label::new(Some(title));
     label.set_xalign(1.0);
@@ -2476,29 +2947,23 @@ fn append_multi_detail_number_field(
     values.set_halign(gtk::Align::Start);
     values.set_valign(gtk::Align::Center);
 
+    let track_number_locked = field_prefix == "track-number";
     let current_entry = create_number_entry(current.parse::<u32>().ok());
     if current_mixed {
         current_entry.set_placeholder_text(Some("Різні значення"));
         current_entry.set_size_request(120, 34);
         current_entry.set_width_chars(14);
         current_entry.set_max_width_chars(14);
-        current_entry.set_tooltip_text(Some(
-            "Різні значення. Не змінюється, доки не відредагуєш або не очистиш поле.",
-        ));
+        current_entry.set_tooltip_text(Some("Значення відрізняються."));
     }
     current_entry.add_css_class(&format!(
         "quiet-player-track-info-details-{field_prefix}-current"
     ));
-    values.append(&current_entry);
-    if current_mixed {
-        append_multi_detail_clear_button(
-            &values,
-            &current_entry,
-            patch_state,
-            save_button,
-            current_field,
-        );
+    if track_number_locked {
+        current_entry.set_sensitive(false);
+        current_entry.set_tooltip_text(Some("Номер треку не редагується в множинному режимі."));
     }
+    values.append(&current_entry);
 
     let separator = gtk::Label::new(Some("/"));
     separator.set_xalign(0.5);
@@ -2511,91 +2976,48 @@ fn append_multi_detail_number_field(
         total_entry.set_size_request(120, 34);
         total_entry.set_width_chars(14);
         total_entry.set_max_width_chars(14);
-        total_entry.set_tooltip_text(Some(
-            "Різні значення. Не змінюється, доки не відредагуєш або не очистиш поле.",
-        ));
+        total_entry.set_tooltip_text(Some("Значення відрізняються."));
     }
     total_entry.add_css_class(&format!(
         "quiet-player-track-info-details-{field_prefix}-total"
     ));
     values.append(&total_entry);
-    if total_mixed {
-        append_multi_detail_clear_button(
-            &values,
-            &total_entry,
-            patch_state,
-            save_button,
-            total_field,
-        );
-    }
 
     grid.attach(&values, 1, *row, 1, 1);
     *row += 1;
 }
 
-fn build_multi_details_page(
-    values: &[TrackDetailsEditValues],
-    patch_state: &Rc<RefCell<MultiTrackDetailsPatch>>,
-    save_button: &gtk::Button,
-) -> gtk::ScrolledWindow {
+fn build_multi_details_page(values: &[TrackDetailsEditValues]) -> gtk::ScrolledWindow {
     let (scrolled, grid) = create_info_grid();
     let mut row = 0;
 
     macro_rules! append_text_field {
-        ($label:literal, $field:ident, $class:literal, $patch_field:ident) => {{
+        ($label:literal, $field:ident, $class:literal) => {{
             let (value, mixed) =
                 common_multi_detail_text(values.iter().map(|entry| entry.$field.clone()).collect());
-            append_multi_detail_field(
-                &grid,
-                &mut row,
-                $label,
-                &value,
-                mixed,
-                $class,
-                patch_state,
-                save_button,
-                MultiTrackDetailsField::$patch_field,
-            );
+            append_multi_detail_field(&grid, &mut row, $label, &value, mixed, $class);
         }};
     }
 
-    append_text_field!(
-        "Пісня",
-        title,
-        "quiet-player-track-info-details-title",
-        Title
-    );
+    append_text_field!("Пісня", title, "quiet-player-track-info-details-title");
     append_text_field!(
         "Виконавець",
         artist,
-        "quiet-player-track-info-details-artist",
-        Artist
+        "quiet-player-track-info-details-artist"
     );
-    append_text_field!(
-        "Альбом",
-        album,
-        "quiet-player-track-info-details-album",
-        Album
-    );
+    append_text_field!("Альбом", album, "quiet-player-track-info-details-album");
     append_text_field!(
         "Виконавець альбому",
         album_artist,
-        "quiet-player-track-info-details-album-artist",
-        AlbumArtist
+        "quiet-player-track-info-details-album-artist"
     );
     append_text_field!(
         "Композитор",
         composer,
-        "quiet-player-track-info-details-composer",
-        Composer
+        "quiet-player-track-info-details-composer"
     );
-    append_text_field!(
-        "Жанр",
-        genre,
-        "quiet-player-track-info-details-genre",
-        Genre
-    );
-    append_text_field!("Рік", year, "quiet-player-track-info-details-year", Year);
+    append_text_field!("Жанр", genre, "quiet-player-track-info-details-genre");
+    append_text_field!("Рік", year, "quiet-player-track-info-details-year");
 
     let (track_number, track_number_mixed) = common_multi_detail_text(
         values
@@ -2618,10 +3040,6 @@ fn build_multi_details_page(
         track_number_mixed,
         &track_total,
         track_total_mixed,
-        patch_state,
-        save_button,
-        MultiTrackDetailsField::TrackNumber,
-        MultiTrackDetailsField::TrackTotal,
     );
 
     let (disc_number, disc_number_mixed) = common_multi_detail_text(
@@ -2645,17 +3063,12 @@ fn build_multi_details_page(
         disc_number_mixed,
         &disc_total,
         disc_total_mixed,
-        patch_state,
-        save_button,
-        MultiTrackDetailsField::DiscNumber,
-        MultiTrackDetailsField::DiscTotal,
     );
 
     append_text_field!(
         "Коментар",
         comment,
-        "quiet-player-track-info-details-comment",
-        Comment
+        "quiet-player-track-info-details-comment"
     );
     scrolled
 }
@@ -2666,10 +3079,6 @@ fn install_multi_details_editor_tracking(
     save_button: gtk::Button,
 ) {
     let fields = [
-        (
-            "quiet-player-track-info-details-title",
-            MultiTrackDetailsField::Title,
-        ),
         (
             "quiet-player-track-info-details-artist",
             MultiTrackDetailsField::Artist,
@@ -2693,10 +3102,6 @@ fn install_multi_details_editor_tracking(
         (
             "quiet-player-track-info-details-year",
             MultiTrackDetailsField::Year,
-        ),
-        (
-            "quiet-player-track-info-details-track-number-current",
-            MultiTrackDetailsField::TrackNumber,
         ),
         (
             "quiet-player-track-info-details-track-number-total",
