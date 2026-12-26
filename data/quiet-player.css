@@ -591,6 +591,14 @@ window.light .quiet-player-track-row-playing:hover {
     background-color: #e6defa;
 }
 
+/* Прибираємо стандартне акцентне оформлення GTK для вибраного рядка */
+window.dark .quiet-player-track-list > row:selected,
+window.dark .quiet-player-track-list > row:selected:hover {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
 .quiet-player-empty-hint {
     font-size: 0.95em;
 }
