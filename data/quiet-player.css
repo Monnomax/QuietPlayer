@@ -186,7 +186,7 @@ window.light .quiet-player-info-box label {
 }
 
 window.dark .quiet-player-info-box label.quiet-player-info-details {
-    color: #a0a0a0;
+    color: #808080;
 }
 
 window.light .quiet-player-info-box label.quiet-player-info-details {
@@ -324,7 +324,7 @@ window.light .quiet-player-side-bar {
 }
 
 window.dark .quiet-player-sidebar-title {
-    color: #969696;
+    color: #808080;
 }
 
 window.light .quiet-player-sidebar-title {
@@ -345,7 +345,7 @@ button.quiet-player-sidebar-item label {
 }
 
 window.dark button.quiet-player-sidebar-item {
-    color: #969696;
+    color: #808080;
 }
 
 window.light button.quiet-player-sidebar-item {
@@ -354,7 +354,7 @@ window.light button.quiet-player-sidebar-item {
 
 window.dark button.quiet-player-sidebar-item-selected {
     background-color: rgba(255, 255, 255, 0.1);
-    color: #969696;
+    color: #808080;
 }
 
 window.light button.quiet-player-sidebar-item-selected {
@@ -372,7 +372,7 @@ button.quiet-player-sidebar-disclosure {
 button.quiet-player-sidebar-disclosure image {
     margin-left: 0;
     margin-right: -20px;
-    color: #969696;
+    color: #808080;
 }
 
 .quiet-player-sidebar-artist-row {
@@ -549,7 +549,7 @@ window.light .quiet-player-column-header-row {
 
 window.dark .quiet-player-column-header label,
 window.dark .quiet-player-column-header .quiet-player-column-sort-icon {
-    color: #969696;
+    color: #808080;
 }
 
 window.light .quiet-player-column-header label,
@@ -617,7 +617,7 @@ window.light .quiet-player-track-row-even {
 }
 
 window.dark .quiet-player-track-row label {
-    color: #969696;
+    color: #808080;
 }
 
 window.light .quiet-player-track-row label {
@@ -806,7 +806,7 @@ window.light .quiet-player-equalizer-scale trough {
 }
 
 .quiet-player-equalizer-scale highlight {
-    background-color: #969696;
+    background-color: #808080;
 }
 
 .quiet-player-equalizer-scale slider {
@@ -1084,7 +1084,7 @@ label.quiet-player-track-info-title {
 
 label.quiet-player-track-info-subtitle {
     font-size: 13px;
-    color: #969696;
+    color: #808080;
 }
 
 .quiet-player-track-info-notebook {
@@ -1358,7 +1358,7 @@ window.light textview.quiet-player-track-info-lyrics-text {
 }
 
 window.dark label.quiet-player-track-info-lyrics-placeholder {
-    color: #969696;
+    color: #808080;
     font-size: 13px;
 }
 
@@ -1429,7 +1429,7 @@ button.quiet-player-track-info-cover-menu-item label {
 
 .quiet-player-queue-track-subtitle {
     font-size: 11px;
-    color: #969696;
+    color: #808080;
 }
 
 button.quiet-player-queue-delete-button {
