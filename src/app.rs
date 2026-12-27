@@ -219,7 +219,9 @@ fn persist_app_state(
         state.track_search_query = view.search_query;
         let tag_filters = match &view.library_filter {
             SidebarSelection::Tags(filters) => filters.as_slice(),
-            SidebarSelection::All | SidebarSelection::OrderedPaths(_) => &[],
+            SidebarSelection::All
+            | SidebarSelection::Initial { .. }
+            | SidebarSelection::OrderedPaths(_) => &[],
         };
         state.track_filter_artist = tag_filters
             .iter()

@@ -13,7 +13,7 @@ use adw::prelude::*;
 use crate::app_state::SortState;
 use crate::media::library::TrackInfo;
 use crate::side_bar::SidebarSelection;
-use crate::sidebar_template::TagFilter;
+use crate::sidebar_template::{AudioTag, TagFilter};
 use column_header::ColumnHeader;
 pub(crate) use columns::{
     artist_initial_for_sort, compare_artist_names_for_sort,
@@ -1387,6 +1387,21 @@ fn track_matches_library_filter(track: &TrackInfo, filters: &[TagFilter]) -> boo
     filters.iter().all(|filter| filter.matches(track))
 }
 
+fn track_matches_alphabet_initial(
+    track: &TrackInfo,
+    tag: AudioTag,
+    initial: &str,
+    ignore_articles: bool,
+) -> bool {
+    let value = tag.value_for(track).unwrap_or_default();
+    let track_initial = if value.trim().is_empty() {
+        Some("!".to_owned())
+    } else {
+        artist_initial_for_sort(&value, ignore_articles && tag.is_artist_name())
+    };
+    track_initial.as_deref() == Some(initial)
+}
+
 fn track_matches_terms(track: &TrackInfo, terms: &[String]) -> bool {
     if terms.is_empty() {
         return true;
@@ -1444,6 +1459,19 @@ fn render_track_rows(
             .filter(|(_, track)| track_matches_terms(track, &terms))
             .map(|(index, _)| index)
             .collect(),
+        SidebarSelection::Initial {
+            tag,
+            initial,
+            ignore_articles,
+        } => tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| {
+                track_matches_alphabet_initial(track, *tag, initial, *ignore_articles)
+            })
+            .filter(|(_, track)| track_matches_terms(track, &terms))
+            .map(|(index, _)| index)
+            .collect(),
         SidebarSelection::OrderedPaths(paths) => {
             let by_path: HashMap<PathBuf, usize> = tracks
                 .iter()
@@ -1473,7 +1501,9 @@ fn render_track_rows(
 
 #[cfg(test)]
 mod search_tests {
-    use super::{track_matches_library_filter, track_matches_search};
+    use super::{
+        track_matches_alphabet_initial, track_matches_library_filter, track_matches_search,
+    };
     use crate::media::library::TrackInfo;
     use crate::sidebar_template::{AudioTag, TagFilter};
     use std::collections::HashMap;
@@ -1542,6 +1572,73 @@ mod search_tests {
         assert!(!track_matches_library_filter(
             &track,
             &[TagFilter::new(AudioTag::AlbumArtist, "Coldplay")],
+        ));
+    }
+
+    #[test]
+    fn alphabet_filter_matches_a_regular_root_initial() {
+        let track = sample_track();
+        assert!(track_matches_alphabet_initial(
+            &track,
+            AudioTag::AlbumArtist,
+            "C",
+            false,
+        ));
+        assert!(track_matches_alphabet_initial(
+            &track,
+            AudioTag::Album,
+            "P",
+            false,
+        ));
+        assert!(!track_matches_alphabet_initial(
+            &track,
+            AudioTag::Album,
+            "A",
+            false,
+        ));
+    }
+
+    #[test]
+    fn alphabet_filter_uses_artist_fallback_and_article_preference() {
+        let mut track = sample_track();
+        track
+            .metadata
+            .insert("album_artist".to_owned(), "The Beatles".to_owned());
+        assert!(track_matches_alphabet_initial(
+            &track,
+            AudioTag::AlbumArtist,
+            "B",
+            true,
+        ));
+        assert!(!track_matches_alphabet_initial(
+            &track,
+            AudioTag::AlbumArtist,
+            "T",
+            true,
+        ));
+        assert!(track_matches_alphabet_initial(
+            &track,
+            AudioTag::AlbumArtist,
+            "T",
+            false,
+        ));
+    }
+
+    #[test]
+    fn alphabet_filter_places_missing_root_values_under_unknown_initial() {
+        let mut track = sample_track();
+        track.metadata.remove("genre");
+        assert!(track_matches_alphabet_initial(
+            &track,
+            AudioTag::Genre,
+            "!",
+            false,
+        ));
+        assert!(!track_matches_alphabet_initial(
+            &track,
+            AudioTag::Genre,
+            "A",
+            false,
         ));
     }
 

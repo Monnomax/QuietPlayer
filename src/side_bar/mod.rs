@@ -27,6 +27,11 @@ pub enum SidebarSelection {
     #[default]
     All,
     Tags(Vec<TagFilter>),
+    Initial {
+        tag: AudioTag,
+        initial: String,
+        ignore_articles: bool,
+    },
     OrderedPaths(Vec<PathBuf>),
 }
 
@@ -268,18 +273,25 @@ impl SideBar {
                 if !has_initial {
                     self.state.borrow_mut().selected_initial = None;
                 }
+                self.rebuild();
+                self.emit_current_selection();
+            } else {
+                self.rebuild();
             }
-            self.rebuild();
         }
     }
 
     pub fn set_alphabet_search_enabled(&self, enabled: bool) {
         if self.alphabet_search_enabled.replace(enabled) != enabled {
+            let had_initial = !enabled && self.state.borrow().selected_initial.is_some();
             if !enabled {
                 self.state.borrow_mut().selected_initial = None;
             }
             self.update_title_visibility();
             self.rebuild();
+            if had_initial {
+                self.emit_current_selection();
+            }
         } else {
             self.update_title_visibility();
         }
@@ -386,28 +398,33 @@ impl SideBar {
         self.rebuild_tree();
 
         let mode = self.state.borrow().mode;
+        let mut selection_changed = false;
         if mode == SidebarMode::Template {
             let selected_path = self.state.borrow().selected_path.clone();
-            let selection_exists =
-                selected_path.is_empty() || find_node(&self.state.borrow().roots, &selected_path);
+            let selection_exists = {
+                let state = self.state.borrow();
+                selected_path.is_empty() || find_node(&state.roots, &selected_path)
+            };
             if !selection_exists {
                 self.state.borrow_mut().selected_path.clear();
-                (self.on_filter_changed)(SidebarSelection::All);
+                selection_changed = true;
             }
 
             let initial = self.state.borrow().selected_initial.clone();
             if let Some(initial) = initial.as_deref().filter(|value| *value != "*") {
                 let tag = self.template.borrow().levels[0].tag;
                 let ignore = self.ignore_articles_in_artist_sorting.get() && tag.is_artist_name();
-                if !self.state.borrow().roots.iter().any(|node| {
+                let has_initial = self.state.borrow().roots.iter().any(|node| {
                     initial_for_value(tag, &node.filter.value, ignore).as_deref() == Some(initial)
-                }) {
+                });
+                if !has_initial {
                     self.state.borrow_mut().selected_initial = None;
+                    selection_changed = true;
                 }
             }
         }
         self.rebuild();
-        if mode != SidebarMode::Template {
+        if mode != SidebarMode::Template || selection_changed {
             self.emit_current_selection();
         }
     }
@@ -452,10 +469,26 @@ impl SideBar {
         let state = self.state.borrow();
         match state.mode {
             SidebarMode::Template => {
-                if state.selected_path.is_empty() {
-                    (self.on_filter_changed)(SidebarSelection::All);
-                } else {
+                if !state.selected_path.is_empty() {
                     (self.on_filter_changed)(SidebarSelection::Tags(state.selected_path.clone()));
+                } else if let Some(initial) = state
+                    .selected_initial
+                    .as_deref()
+                    .filter(|value| *value != "*")
+                {
+                    if let Some(tag) = self.template.borrow().levels.first().map(|level| level.tag)
+                    {
+                        (self.on_filter_changed)(SidebarSelection::Initial {
+                            tag,
+                            initial: initial.to_owned(),
+                            ignore_articles: self.ignore_articles_in_artist_sorting.get()
+                                && tag.is_artist_name(),
+                        });
+                    } else {
+                        (self.on_filter_changed)(SidebarSelection::All);
+                    }
+                } else {
+                    (self.on_filter_changed)(SidebarSelection::All);
                 }
             }
             mode => {
@@ -1194,11 +1227,21 @@ fn rebuild_alphabet_search(
                 }
                 callback_for_letter(SidebarSelection::All);
             } else {
-                let mut state = state_for_letter.borrow_mut();
-                if state.selected_initial.as_deref() == Some(initial_for_letter.as_str()) {
-                    state.selected_initial = None;
-                } else {
+                {
+                    let mut state = state_for_letter.borrow_mut();
+                    state.selected_path.clear();
                     state.selected_initial = Some(initial_for_letter.clone());
+                    state.expanded_paths.clear();
+                    state.expanded_artists.clear();
+                }
+                if let Some(tag) = template_for_letter.levels.first().map(|level| level.tag) {
+                    callback_for_letter(SidebarSelection::Initial {
+                        tag,
+                        initial: initial_for_letter.clone(),
+                        ignore_articles: ignore_articles_in_artist_sorting && tag.is_artist_name(),
+                    });
+                } else {
+                    callback_for_letter(SidebarSelection::All);
                 }
             }
 
