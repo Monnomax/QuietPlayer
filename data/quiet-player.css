@@ -16,7 +16,7 @@ popover.background.quiet-player-popup > contents {
 }
 
 window.dark popover.background.quiet-player-popup > contents {
-    background-color: #1a1a1a;
+    background-color: #141414;
     border-color: rgba(255, 255, 255, 0.05);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
     color: #aaaaaa;
@@ -31,7 +31,7 @@ window.light popover.background.quiet-player-popup > contents {
 
 /* GtkPopover draws the arrow itself; keep its border width equal to contents. */
 window.dark popover.background.quiet-player-popup > arrow {
-    background-color: #1a1a1a;
+    background-color: #141414;
     border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
@@ -140,7 +140,7 @@ window.light separator.quiet-player-popup-separator {
 }
 
 window.dark .quiet-player-main-bar {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-main-bar {
@@ -314,7 +314,7 @@ window.light .quiet-player-panel-separator {
 
 window.dark .quiet-player-tool-bar,
 window.dark .quiet-player-tool-bar-panel {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-tool-bar,
@@ -378,7 +378,7 @@ progressbar.quiet-player-progress > trough > progress {
 }
 
 window.dark .quiet-player-side-bar {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-side-bar {
@@ -493,7 +493,7 @@ window.light
 }
 
 window.dark .quiet-player-alphabet-search {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-alphabet-search {
@@ -547,7 +547,7 @@ window.light label.quiet-player-alphabet-search-letter-selected {
 /* ----------------------------- TrackList ---------------------------- */
 
 window.dark .quiet-player-column-header-row {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-column-header-row {
@@ -669,11 +669,11 @@ window.light .quiet-player-column-resize-handle:hover {
 }
 
 window.dark .quiet-player-track-row-odd {
-    background-color: #202020;
+    background-color: #191919;
 }
 
 window.dark .quiet-player-track-row-even {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-track-row-odd {
@@ -753,11 +753,11 @@ window.light .quiet-player-empty-hint {
 }
 
 window.dark .quiet-player-sidebar-row-odd {
-    background-color: #202020;
+    background-color: #191919;
 }
 
 window.dark .quiet-player-sidebar-row-even {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-sidebar-row-odd {
@@ -816,7 +816,7 @@ window.light
 }
 
 window.dark .quiet-player-equalizer {
-    background-color: #1a1a1a;
+    background-color: #141414;
     color: #e0e0e0;
 }
 
@@ -903,7 +903,7 @@ window.light .quiet-player-equalizer-scale slider {
 
 /* Колір усієї поверхні вікна еквалайзера. Його можна змінювати тут. */
 window.dark.quiet-player-equalizer-window {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light.quiet-player-equalizer-window {
@@ -1115,7 +1115,7 @@ button.quiet-player-template-action-button {
 /* ---------------------------- Track Info ----------------------------- */
 
 window.dark.quiet-player-track-info-window {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light.quiet-player-track-info-window {
@@ -1181,7 +1181,7 @@ window.dark.quiet-player-track-info-window .quiet-player-track-info-page,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-page viewport,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-grid,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-artwork {
-    background-color: #1a1a1a;
+    background-color: #141414;
     border-color: transparent;
     box-shadow: none;
 }
@@ -1259,7 +1259,7 @@ window.light entry.quiet-player-track-info-value-entry {
 /* ---------------- Track Info: bottom navigation and dialog actions ---------------- */
 
 window.dark .quiet-player-track-info-footer {
-    background-color: #1a1a1a;
+    background-color: #141414;
 }
 
 window.light .quiet-player-track-info-footer {

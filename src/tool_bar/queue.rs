@@ -13,13 +13,13 @@ pub(crate) struct QueuePopover {
     popover: gtk::Popover,
     content: gtk::Box,
     queue: Rc<RefCell<PlaybackQueue>>,
-    on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>)>,
+    on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>, bool)>,
 }
 
 impl QueuePopover {
     pub(crate) fn new(
         queue: Rc<RefCell<PlaybackQueue>>,
-        on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>)>,
+        on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>, bool)>,
     ) -> Self {
         let icon_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("data/icons/hicolor/scalable/actions/playback-menu-symbolic.svg");
@@ -98,7 +98,7 @@ fn refresh_content(
     button: &gtk::MenuButton,
     popover: &gtk::Popover,
     content: &gtk::Box,
-    on_queue_refresh: &Rc<dyn Fn(Option<gtk::Widget>)>,
+    on_queue_refresh: &Rc<dyn Fn(Option<gtk::Widget>, bool)>,
     force_clear_search_focus: bool,
 ) {
     let button_was_visible = button.is_visible();
@@ -111,13 +111,13 @@ fn refresh_content(
     } else {
         None
     };
+    // Explicit user actions clear SearchEntry focus before GTK destroys and
+    // rebuilds popover children, preventing even a one-frame caret flash.
+    if force_clear_search_focus {
+        on_queue_refresh(None, true);
+    }
     // Explicit queue actions count as clicks outside SearchEntry.
     // Automatic refreshes preserve the previously focused widget.
-    let focus_for_refresh_callback = if force_clear_search_focus {
-        None
-    } else {
-        focus_before_refresh
-    };
     while let Some(child) = content.first_child() {
         content.remove(&child);
     }
@@ -126,8 +126,8 @@ fn refresh_content(
     if queued_tracks.is_empty() {
         button.set_visible(false);
         popover.popdown();
-        if button_was_visible || popover_was_open || force_clear_search_focus {
-            on_queue_refresh(focus_for_refresh_callback);
+        if (button_was_visible || popover_was_open) && !force_clear_search_focus {
+            on_queue_refresh(focus_before_refresh, false);
         }
         return;
     }
@@ -187,8 +187,8 @@ fn refresh_content(
         );
     });
     content.append(&clear_button);
-    if popover_was_open || force_clear_search_focus {
-        on_queue_refresh(focus_for_refresh_callback);
+    if popover_was_open && !force_clear_search_focus {
+        on_queue_refresh(focus_before_refresh, false);
     }
 }
 
@@ -197,7 +197,7 @@ fn build_track_row(
     button: &gtk::MenuButton,
     popover: &gtk::Popover,
     content: &gtk::Box,
-    on_queue_refresh: &Rc<dyn Fn(Option<gtk::Widget>)>,
+    on_queue_refresh: &Rc<dyn Fn(Option<gtk::Widget>, bool)>,
     queued_track: &QueuedTrack,
 ) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);

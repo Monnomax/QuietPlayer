@@ -1288,19 +1288,25 @@ fn show_window(
 
     let main_bar_for_queue_hidden = main_bar.clone();
     let window_for_queue_hidden = window.downgrade();
-    let on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>)> = Rc::new(move |focus_before_refresh| {
-        let main_bar = main_bar_for_queue_hidden.clone();
-        let window = window_for_queue_hidden.clone();
-        // GTK may restore the MainBar's previous focus after the popover's
-        // children have been rebuilt. Clear SearchEntry only after that
-        // focus transition has settled.
-        glib::timeout_add_local_once(Duration::from_millis(120), move || {
-            if let Some(window) = window.upgrade() {
-                main_bar
-                    .clear_search_focus_after_queue_refresh(&window, focus_before_refresh.as_ref());
+    let on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>, bool)> =
+        Rc::new(move |focus_before_refresh, clear_search_focus_now| {
+            let main_bar = main_bar_for_queue_hidden.clone();
+            let window = window_for_queue_hidden.clone();
+            if clear_search_focus_now {
+                if let Some(window) = window.upgrade() {
+                    gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+                }
+            } else {
+                glib::idle_add_local_once(move || {
+                    if let Some(window) = window.upgrade() {
+                        main_bar.clear_search_focus_after_queue_refresh(
+                            &window,
+                            focus_before_refresh.as_ref(),
+                        );
+                    }
+                });
             }
         });
-    });
     let queue_popover = QueuePopover::new(Rc::clone(&playback_queue), on_queue_refresh);
     *queue_popover_slot.borrow_mut() = Some(queue_popover.clone());
     tool_bar.panel().append(queue_popover.widget());
