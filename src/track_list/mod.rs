@@ -98,6 +98,7 @@ impl TrackList {
         on_sort_state_changed: Rc<dyn Fn(SortState)>,
         wheel_scroll_rows: Rc<Cell<u32>>,
         delete_action: Rc<Cell<DeleteAction>>,
+        delete_confirmation_required: Rc<Cell<bool>>,
     ) -> Self
     where
         F: Fn(PathBuf, ViewState) + 'static,
@@ -147,6 +148,7 @@ impl TrackList {
         let on_track_info_for_context = Rc::clone(&on_track_info);
         let track_info_update_slot_for_context = Rc::clone(&track_info_update_slot);
         let delete_action_for_setup = Rc::clone(&delete_action);
+        let delete_confirmation_for_setup = Rc::clone(&delete_confirmation_required);
         let delete_tracks_slot_for_setup = Rc::clone(&delete_tracks_slot);
         let factory = gtk::SignalListItemFactory::new();
         let auto_width_for_factory = Rc::clone(&auto_column_width_enabled);
@@ -296,6 +298,7 @@ impl TrackList {
             let indices_for_delete = Rc::clone(&indices_for_context);
             let selection_for_delete = selection_model_for_context.clone();
             let action_for_delete = Rc::clone(&delete_action_for_setup);
+            let confirmation_for_delete = Rc::clone(&delete_confirmation_for_setup);
             let delete_slot_for_delete = Rc::clone(&delete_tracks_slot_for_setup);
             let popover_for_delete = popover.downgrade();
             delete_button.connect_clicked(move |_| {
@@ -335,11 +338,13 @@ impl TrackList {
                     return;
                 };
 
-                if action_for_delete.get() == DeleteAction::Permanent {
-                    let parent = row_for_delete
-                        .upgrade()
-                        .and_then(|row| row.root())
-                        .and_then(|root| root.downcast::<gtk::Window>().ok());
+                let permanent = action_for_delete.get() == DeleteAction::Permanent;
+                let parent = row_for_delete
+                    .upgrade()
+                    .and_then(|row| row.root())
+                    .and_then(|root| root.downcast::<gtk::Window>().ok());
+
+                if confirmation_for_delete.get() {
                     let count = selected_paths.len();
                     let last_two = count % 100;
                     let last_digit = count % 10;
@@ -352,37 +357,49 @@ impl TrackList {
                     } else {
                         "файлів"
                     };
-                    let body = format!(
-                        "Буде безповоротно видалено {count} {file_word}. Відновити їх буде неможливо."
-                    );
+                    let (title, body, confirm_label) = if permanent {
+                        (
+                            "Видалити назавжди?",
+                            format!(
+                                "Буде безповоротно видалено {count} {file_word}. Відновити їх буде неможливо."
+                            ),
+                            "Видалити назавжди",
+                        )
+                    } else {
+                        (
+                            "Перемістити в кошик?",
+                            format!("Буде переміщено до кошика {count} {file_word}."),
+                            "Перемістити в кошик",
+                        )
+                    };
                     let dialog = adw::MessageDialog::new(
                         parent.as_ref(),
-                        Some("Видалити назавжди?"),
+                        Some(title),
                         Some(&body),
                     );
                     dialog.add_response("cancel", "Скасувати");
-                    dialog.add_response("delete", "Видалити назавжди");
-                    dialog.set_response_appearance(
-                        "delete",
-                        adw::ResponseAppearance::Destructive,
-                    );
+                    dialog.add_response("delete", confirm_label);
+                    if permanent {
+                        dialog.set_response_appearance(
+                            "delete",
+                            adw::ResponseAppearance::Destructive,
+                        );
+                    }
                     dialog.set_default_response(Some("cancel"));
                     dialog.set_close_response("cancel");
+                    let delete_tracks_for_confirmation = Rc::clone(&delete_tracks);
                     dialog.choose(
                         None::<&adw::gio::Cancellable>,
                         move |response| {
                             if response.as_str() == "delete" {
-                                let errors = delete_tracks(selected_paths.clone(), true);
+                                let errors =
+                                    delete_tracks_for_confirmation(selected_paths, permanent);
                                 present_delete_errors(parent.as_ref(), &errors);
                             }
                         },
                     );
                 } else {
-                    let parent = row_for_delete
-                        .upgrade()
-                        .and_then(|row| row.root())
-                        .and_then(|root| root.downcast::<gtk::Window>().ok());
-                    let errors = delete_tracks(selected_paths, false);
+                    let errors = delete_tracks(selected_paths, permanent);
                     present_delete_errors(parent.as_ref(), &errors);
                 }
             });

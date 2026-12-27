@@ -35,6 +35,8 @@ impl SettingsWindow {
         on_wheel_scroll_rows_changed: Rc<dyn Fn(u32)>,
         delete_action: DeleteAction,
         on_delete_action_changed: Rc<dyn Fn(DeleteAction)>,
+        delete_confirmation_required: bool,
+        on_delete_confirmation_required_changed: Rc<dyn Fn(bool)>,
         fade_pause_resume_enabled: bool,
         on_fade_pause_resume_changed: Rc<dyn Fn(bool)>,
         fade_seek_enabled: bool,
@@ -173,6 +175,18 @@ impl SettingsWindow {
         deletion_row.add_suffix(&delete_action_dropdown);
         deletion_row.set_activatable_widget(Some(&delete_action_dropdown));
         deletion_group.add(&deletion_row);
+
+        let delete_confirmation_row = adw::ActionRow::new();
+        delete_confirmation_row.set_title("Підтверджувати видалення");
+        let delete_confirmation_switch = gtk::Switch::new();
+        delete_confirmation_switch.set_valign(gtk::Align::Center);
+        delete_confirmation_switch.set_active(delete_confirmation_required);
+        delete_confirmation_row.add_suffix(&delete_confirmation_switch);
+        delete_confirmation_row.set_activatable_widget(Some(&delete_confirmation_switch));
+        delete_confirmation_switch.connect_active_notify(move |switch| {
+            on_delete_confirmation_required_changed(switch.is_active());
+        });
+        deletion_group.add(&delete_confirmation_row);
         general_page.add(&deletion_group);
 
         let library_page = build_library_page(&window);

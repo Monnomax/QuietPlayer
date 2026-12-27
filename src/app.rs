@@ -476,6 +476,8 @@ fn show_window(
     let initial_sidebar_visible = app_state.borrow().sidebar_visible;
     let wheel_scroll_rows = Rc::new(Cell::new(app_state.borrow().wheel_scroll_rows));
     let delete_action = Rc::new(Cell::new(app_state.borrow().delete_action));
+    let delete_confirmation_required =
+        Rc::new(Cell::new(app_state.borrow().delete_confirmation_required));
     let app_state_for_sort = Rc::clone(&app_state);
     let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
         persist_sort_state(&app_state_for_sort, sort_state);
@@ -603,6 +605,7 @@ fn show_window(
         on_sort_state_changed,
         Rc::clone(&wheel_scroll_rows),
         Rc::clone(&delete_action),
+        Rc::clone(&delete_confirmation_required),
     );
     let track_list_for_search = track_list.clone();
     main_bar.connect_search_changed(move |query| {
@@ -914,6 +917,20 @@ fn show_window(
         }
     });
 
+    let delete_confirmation_required_for_settings = Rc::clone(&delete_confirmation_required);
+    let app_state_for_delete_confirmation = Rc::clone(&app_state);
+    let on_delete_confirmation_required_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
+        delete_confirmation_required_for_settings.set(enabled);
+        let result = {
+            let mut state = app_state_for_delete_confirmation.borrow_mut();
+            state.delete_confirmation_required = enabled;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти підтвердження видалення: {error}");
+        }
+    });
+
     let settings_window = SettingsWindow::new(
         app,
         track_list.auto_column_width_enabled(),
@@ -958,6 +975,8 @@ fn show_window(
         Rc::clone(&on_wheel_scroll_rows_changed),
         delete_action.get(),
         on_delete_action_changed,
+        delete_confirmation_required.get(),
+        on_delete_confirmation_required_changed,
         initial_fade_pause_resume_enabled,
         Rc::clone(&on_fade_pause_resume_changed),
         initial_fade_seek_enabled,
