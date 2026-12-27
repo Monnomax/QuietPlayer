@@ -1,3 +1,70 @@
+/* ------------------------- Unified Popovers -------------------------- */
+
+/* Усі GtkPopover використовують одну поверхню; розмір визначає вміст. */
+popover.background {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+popover.background > contents {
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background-image: none;
+}
+
+window.dark popover.background > contents {
+    background-color: #282828;
+    border-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    color: #aaaaaa;
+}
+
+window.light popover.background > contents {
+    background-color: #f5f5f6;
+    border-color: rgba(0, 0, 0, 0.10);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+    color: #252529;
+}
+
+window.dark popover.background > arrow {
+    background-color: #282828;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+window.light popover.background > arrow {
+    background-color: #f5f5f6;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.10);
+}
+
+/* Однакова геометрія пунктів меню в усіх popup. */
+popover.background button.flat,
+popover.background checkbutton {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background-image: none;
+    box-shadow: none;
+}
+
+popover.background button.flat {
+    background-color: transparent;
+}
+
+window.dark popover.background button.flat:hover,
+window.dark popover.background checkbutton:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+    color: #e0e0e0;
+}
+
+window.light popover.background button.flat:hover,
+window.light popover.background checkbutton:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+    color: #252529;
+}
+
 /* ------------------------------ MainBar ------------------------------ */
 
 .quiet-player-main-bar {
@@ -964,7 +1031,6 @@ button.quiet-player-template-action-button {
 }
 
 .quiet-player-library-info-content {
-    min-width: 220px;
     padding: 8px 10px;
     border-spacing: 6px;
 }
@@ -1044,7 +1110,6 @@ label.quiet-player-track-info-value {
 }
 
 .quiet-player-track-context-menu {
-    min-width: 156px;
     padding: 4px;
 }
 
@@ -1254,11 +1319,6 @@ window.light stackswitcher.quiet-player-track-info-switcher button:checked:hover
     min-height: 0;
     border-radius: 20px;
     overflow: hidden;
-}
-
-.quiet-player-track-info-cover-menu {
-    min-width: 160px;
-    padding: 4px;
 }
 
 button.quiet-player-track-info-cover-menu-item {
