@@ -80,6 +80,21 @@ window.light popover.background.quiet-player-popup checkbutton:hover {
     color: #252529;
 }
 
+/* Destructive popup items: preserve the error colour and add hover feedback. */
+popover.background.quiet-player-popup button.flat.quiet-player-popup-item.destructive-action {
+    color: @error_color;
+}
+
+window.dark popover.background.quiet-player-popup button.flat.quiet-player-popup-item.destructive-action:hover {
+    background-color: rgba(255, 255, 255, 0.05);
+    color: @error_color;
+}
+
+window.light popover.background.quiet-player-popup button.flat.quiet-player-popup-item.destructive-action:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+    color: @error_color;
+}
+
 popover.background.quiet-player-popup button.flat.quiet-player-popup-item:disabled,
 popover.background.quiet-player-popup checkbutton:disabled {
     opacity: 0.5;
@@ -1432,6 +1447,15 @@ frame.quiet-player-track-info-cover-frame {
     border-radius: 8px;
 }
 
+/* Keep the button allocated so GTK can track its own :hover state. */
+.quiet-player-queue-row button.quiet-player-popup-icon-button {
+    opacity: 0;
+}
+
+.quiet-player-queue-row:hover button.quiet-player-popup-icon-button {
+    opacity: 1;
+}
+
 .quiet-player-queue-track-labels {
     border-spacing: 2px;
 }
@@ -1444,4 +1468,24 @@ frame.quiet-player-track-info-cover-frame {
 .quiet-player-queue-track-subtitle {
     font-size: 11px;
     color: #808080;
+}
+
+/* Queue delete action: CSS-owned reveal and hover state. */
+popover.background.quiet-player-popup .quiet-player-queue-row button.quiet-player-popup-icon-button {
+    opacity: 0;
+}
+
+popover.background.quiet-player-popup .quiet-player-queue-row:hover button.quiet-player-popup-icon-button,
+popover.background.quiet-player-popup .quiet-player-queue-row button.quiet-player-popup-icon-button:hover {
+    opacity: 1;
+}
+
+window.dark popover.background.quiet-player-popup .quiet-player-queue-row button.quiet-player-popup-icon-button:hover {
+    background-color: rgba(255, 255, 255, 0.12);
+    color: #e0e0e0;
+}
+
+window.light popover.background.quiet-player-popup .quiet-player-queue-row button.quiet-player-popup-icon-button:hover {
+    background-color: rgba(0, 0, 0, 0.10);
+    color: #252529;
 }

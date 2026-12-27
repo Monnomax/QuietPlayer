@@ -240,7 +240,6 @@ fn build_track_row(
     delete_button.set_has_frame(false);
     delete_button.set_focusable(false);
     delete_button.set_valign(gtk::Align::Center);
-    delete_button.set_visible(false);
     delete_button.add_css_class("flat");
     delete_button.add_css_class("quiet-player-popup-icon-button");
     crate::tooltips::set_tooltip_text(&delete_button, Some("Видалити з черги"));
@@ -262,13 +261,6 @@ fn build_track_row(
             &on_queue_refresh_for_delete,
         );
     });
-
-    let delete_for_motion = delete_button.clone();
-    let motion = gtk::EventControllerMotion::new();
-    motion.connect_enter(move |_, _, _| delete_for_motion.set_visible(true));
-    let delete_for_leave = delete_button.clone();
-    motion.connect_leave(move |_| delete_for_leave.set_visible(false));
-    row.add_controller(motion);
 
     row
 }
