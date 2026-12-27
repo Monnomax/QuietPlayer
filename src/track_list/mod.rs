@@ -2,15 +2,16 @@ mod column_header;
 mod columns;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use adw::gio::prelude::FileExt;
 use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
 
-use crate::app_state::SortState;
+use crate::app_state::{DeleteAction, SortState};
 use crate::media::library::TrackInfo;
 use crate::side_bar::SidebarSelection;
 use crate::sidebar_template::{AudioTag, TagFilter};
@@ -23,6 +24,24 @@ use columns::{column_value, load_visible_columns, visible_specs};
 
 const TRACK_ROW_HEIGHT: i32 = 34;
 const ROW_FILLER_CAPACITY: usize = 128;
+
+fn present_delete_errors(parent: Option<&gtk::Window>, errors: &[String]) {
+    if errors.is_empty() {
+        return;
+    }
+
+    let mut details: Vec<String> = errors.iter().take(6).cloned().collect();
+    if errors.len() > details.len() {
+        details.push(format!("… і ще {} файлів", errors.len() - details.len()));
+    }
+    let body = details.join("\n");
+    let dialog =
+        adw::MessageDialog::new(parent, Some("Не вдалося видалити деякі файли"), Some(&body));
+    dialog.add_response("ok", "Гаразд");
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("ok");
+    dialog.present();
+}
 
 #[derive(Clone, Debug)]
 pub struct ViewState {
@@ -78,6 +97,7 @@ impl TrackList {
         initial_ignore_articles_in_artist_sorting: bool,
         on_sort_state_changed: Rc<dyn Fn(SortState)>,
         wheel_scroll_rows: Rc<Cell<u32>>,
+        delete_action: Rc<Cell<DeleteAction>>,
     ) -> Self
     where
         F: Fn(PathBuf, ViewState) + 'static,
@@ -93,6 +113,9 @@ impl TrackList {
         let tracks = Rc::new(RefCell::new(Vec::<TrackInfo>::new()));
         let track_info_update_slot = Rc::new(RefCell::new(
             None::<crate::track_info::TrackInfoUpdateCallback>,
+        ));
+        let delete_tracks_slot = Rc::new(RefCell::new(
+            None::<Rc<dyn Fn(Vec<PathBuf>, bool) -> Vec<String>>>,
         ));
         let search_query = Rc::new(RefCell::new(String::new()));
         let library_filter = Rc::new(RefCell::new(SidebarSelection::All));
@@ -123,6 +146,8 @@ impl TrackList {
         let indices_for_context = Rc::clone(&visible_track_indices);
         let on_track_info_for_context = Rc::clone(&on_track_info);
         let track_info_update_slot_for_context = Rc::clone(&track_info_update_slot);
+        let delete_action_for_setup = Rc::clone(&delete_action);
+        let delete_tracks_slot_for_setup = Rc::clone(&delete_tracks_slot);
         let factory = gtk::SignalListItemFactory::new();
         let auto_width_for_factory = Rc::clone(&auto_column_width_enabled);
 
@@ -159,6 +184,13 @@ impl TrackList {
             info_button.add_css_class("flat");
             info_button.add_css_class("quiet-player-track-context-menu-item");
             context_menu.append(&info_button);
+
+            let delete_button = gtk::Button::with_label("Видалити");
+            delete_button.set_has_frame(false);
+            delete_button.add_css_class("flat");
+            delete_button.add_css_class("destructive-action");
+            delete_button.add_css_class("quiet-player-track-context-menu-item");
+            context_menu.append(&delete_button);
             popover.set_child(Some(&context_menu));
             popover.set_parent(&row);
 
@@ -256,6 +288,103 @@ impl TrackList {
                     initial_position > 0,
                     initial_position + 1 < navigation_len,
                 );
+            });
+
+            let item_for_delete = item_weak.clone();
+            let row_for_delete = row.downgrade();
+            let tracks_for_delete = Rc::clone(&tracks_for_context);
+            let indices_for_delete = Rc::clone(&indices_for_context);
+            let selection_for_delete = selection_model_for_context.clone();
+            let action_for_delete = Rc::clone(&delete_action_for_setup);
+            let delete_slot_for_delete = Rc::clone(&delete_tracks_slot_for_setup);
+            let popover_for_delete = popover.downgrade();
+            delete_button.connect_clicked(move |_| {
+                let Some(item) = item_for_delete.upgrade() else {
+                    return;
+                };
+                let position = item.position();
+                if position == u32::MAX {
+                    return;
+                }
+
+                let selected_paths = {
+                    let current_tracks = tracks_for_delete.borrow();
+                    let visible_indices = indices_for_delete.borrow();
+                    visible_indices
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(visible_position, track_index)| {
+                            if selection_for_delete.is_selected(visible_position as u32) {
+                                current_tracks
+                                    .get(*track_index)
+                                    .map(|track| track.path.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                };
+                if selected_paths.is_empty() {
+                    return;
+                }
+
+                if let Some(popover) = popover_for_delete.upgrade() {
+                    popover.popdown();
+                }
+                let Some(delete_tracks) = delete_slot_for_delete.borrow().clone() else {
+                    return;
+                };
+
+                if action_for_delete.get() == DeleteAction::Permanent {
+                    let parent = row_for_delete
+                        .upgrade()
+                        .and_then(|row| row.root())
+                        .and_then(|root| root.downcast::<gtk::Window>().ok());
+                    let count = selected_paths.len();
+                    let last_two = count % 100;
+                    let last_digit = count % 10;
+                    let file_word = if last_two == 11 || (12..=14).contains(&last_two) {
+                        "файлів"
+                    } else if last_digit == 1 {
+                        "файл"
+                    } else if (2..=4).contains(&last_digit) {
+                        "файли"
+                    } else {
+                        "файлів"
+                    };
+                    let body = format!(
+                        "Буде безповоротно видалено {count} {file_word}. Відновити їх буде неможливо."
+                    );
+                    let dialog = adw::MessageDialog::new(
+                        parent.as_ref(),
+                        Some("Видалити назавжди?"),
+                        Some(&body),
+                    );
+                    dialog.add_response("cancel", "Скасувати");
+                    dialog.add_response("delete", "Видалити назавжди");
+                    dialog.set_response_appearance(
+                        "delete",
+                        adw::ResponseAppearance::Destructive,
+                    );
+                    dialog.set_default_response(Some("cancel"));
+                    dialog.set_close_response("cancel");
+                    dialog.choose(
+                        None::<&adw::gio::Cancellable>,
+                        move |response| {
+                            if response.as_str() == "delete" {
+                                let errors = delete_tracks(selected_paths.clone(), true);
+                                present_delete_errors(parent.as_ref(), &errors);
+                            }
+                        },
+                    );
+                } else {
+                    let parent = row_for_delete
+                        .upgrade()
+                        .and_then(|row| row.root())
+                        .and_then(|root| root.downcast::<gtk::Window>().ok());
+                    let errors = delete_tracks(selected_paths, false);
+                    present_delete_errors(parent.as_ref(), &errors);
+                }
             });
 
             let selection_for_context = selection_model_for_context.clone();
@@ -372,6 +501,7 @@ impl TrackList {
                 .push((track.path.clone(), row_widget.downgrade()));
         });
 
+        let selection_model_for_delete_action = selection_model.clone();
         let list_view = gtk::ListView::new(Some(selection_model), Some(factory));
         list_view.set_hexpand(true);
         list_view.set_vexpand(true);
@@ -717,6 +847,90 @@ impl TrackList {
             on_tracks_updated_for_info(tracks_snapshot);
         });
         *track_info_update_slot.borrow_mut() = Some(on_track_updated);
+
+        let tracks_for_delete_action = Rc::clone(&tracks);
+        let revision_for_delete_action = Rc::clone(&order_revision);
+        let string_list_for_delete_action = string_list.clone();
+        let indices_for_delete_action = Rc::clone(&visible_track_indices);
+        let query_for_delete_action = Rc::clone(&search_query);
+        let filter_for_delete_action = Rc::clone(&library_filter);
+        let row_filler_for_delete_action = row_filler.clone();
+        let empty_hint_for_delete_action = empty_hint.clone();
+        let scanning_for_delete_action = Rc::clone(&scanning);
+        let selection_for_delete_action = selection_model_for_delete_action;
+        let on_tracks_updated_for_delete = Rc::clone(&on_tracks_updated);
+        let delete_tracks_action: Rc<dyn Fn(Vec<PathBuf>, bool) -> Vec<String>> =
+            Rc::new(move |paths, permanently| {
+                if scanning_for_delete_action.get() {
+                    return Vec::new();
+                }
+
+                let mut removed_paths = HashSet::new();
+                let mut errors = Vec::new();
+                for path in paths {
+                    let result = if !path.exists() {
+                        Ok(())
+                    } else if permanently {
+                        std::fs::remove_file(&path).map_err(|error| error.to_string())
+                    } else {
+                        adw::gio::File::for_path(&path)
+                            .trash(None::<&adw::gio::Cancellable>)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    };
+
+                    match result {
+                        Ok(()) => {
+                            removed_paths.insert(path);
+                        }
+                        Err(error) => {
+                            errors.push(format!("{}: {error}", path.display()));
+                        }
+                    }
+                }
+
+                if removed_paths.is_empty() {
+                    return errors;
+                }
+
+                let mut current_tracks = tracks_for_delete_action.borrow_mut();
+                current_tracks.retain(|track| !removed_paths.contains(&track.path));
+                let tracks_snapshot = current_tracks.clone();
+                drop(current_tracks);
+
+                selection_for_delete_action.unselect_all();
+                revision_for_delete_action.set(revision_for_delete_action.get().wrapping_add(1));
+                let query = query_for_delete_action.borrow().clone();
+                let filter = filter_for_delete_action.borrow().clone();
+                let visible_count = render_track_rows(
+                    &string_list_for_delete_action,
+                    &indices_for_delete_action,
+                    &tracks_snapshot,
+                    &query,
+                    &filter,
+                );
+                update_row_filler(&row_filler_for_delete_action, visible_count);
+
+                if tracks_snapshot.is_empty() {
+                    empty_hint_for_delete_action
+                        .set_text("У доданих теках не знайдено аудіофайлів");
+                    empty_hint_for_delete_action.set_visible(true);
+                } else if visible_count == 0 {
+                    if !matches!(filter, SidebarSelection::All) {
+                        empty_hint_for_delete_action
+                            .set_text("У вибраному розділі нічого не знайдено");
+                    } else {
+                        empty_hint_for_delete_action.set_text("За запитом нічого не знайдено");
+                    }
+                    empty_hint_for_delete_action.set_visible(true);
+                } else {
+                    empty_hint_for_delete_action.set_visible(false);
+                }
+
+                on_tracks_updated_for_delete(tracks_snapshot);
+                errors
+            });
+        *delete_tracks_slot.borrow_mut() = Some(delete_tracks_action);
 
         Self {
             root,

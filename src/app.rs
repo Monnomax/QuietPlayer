@@ -10,7 +10,7 @@ use adw::glib;
 use adw::prelude::*;
 use adw::{gtk, Application, ApplicationWindow};
 
-use crate::app_state::{AppState, SortState};
+use crate::app_state::{AppState, DeleteAction, SortState};
 use crate::equalizer::EqualizerWindow;
 use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
@@ -475,6 +475,7 @@ fn show_window(
     let initial_alphabet_search_enabled = app_state.borrow().alphabet_search_enabled;
     let initial_sidebar_visible = app_state.borrow().sidebar_visible;
     let wheel_scroll_rows = Rc::new(Cell::new(app_state.borrow().wheel_scroll_rows));
+    let delete_action = Rc::new(Cell::new(app_state.borrow().delete_action));
     let app_state_for_sort = Rc::clone(&app_state);
     let on_sort_state_changed: Rc<dyn Fn(SortState)> = Rc::new(move |sort_state| {
         persist_sort_state(&app_state_for_sort, sort_state);
@@ -520,6 +521,7 @@ fn show_window(
     let library_info_for_track_update = Rc::clone(&library_info_slot);
     let main_bar_for_track_update = Rc::clone(&main_bar_slot);
     let controller_for_track_update = Rc::clone(&controller);
+    let queue_for_track_update = Rc::clone(&playback_queue);
     let window_for_track_update = window.downgrade();
     let on_tracks_updated: Rc<dyn Fn(Vec<TrackInfo>)> = Rc::new(move |tracks| {
         if let Some(side_bar) = side_bar_for_track_update.borrow().as_ref() {
@@ -543,6 +545,15 @@ fn show_window(
                         &metadata.artist_album,
                         artwork_path.as_deref(),
                     );
+                }
+            } else if !current_path.is_file() {
+                // Deleting the currently playing file must not leave stale playback
+                // metadata or a history entry pointing to a file that no longer exists.
+                controller_for_track_update.stop();
+                *queue_for_track_update.borrow_mut() = PlaybackQueue::default();
+                if let Some(main_bar) = main_bar_for_track_update.borrow().as_ref() {
+                    main_bar.clear_track_info();
+                    main_bar.update(&controller_for_track_update.snapshot());
                 }
             }
         }
@@ -591,6 +602,7 @@ fn show_window(
         initial_ignore_articles_in_artist_sorting,
         on_sort_state_changed,
         Rc::clone(&wheel_scroll_rows),
+        Rc::clone(&delete_action),
     );
     let track_list_for_search = track_list.clone();
     main_bar.connect_search_changed(move |query| {
@@ -888,6 +900,20 @@ fn show_window(
         }
     });
 
+    let delete_action_for_settings = Rc::clone(&delete_action);
+    let app_state_for_delete_action = Rc::clone(&app_state);
+    let on_delete_action_changed: Rc<dyn Fn(DeleteAction)> = Rc::new(move |action| {
+        delete_action_for_settings.set(action);
+        let result = {
+            let mut state = app_state_for_delete_action.borrow_mut();
+            state.delete_action = action;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти дію під час видалення: {error}");
+        }
+    });
+
     let settings_window = SettingsWindow::new(
         app,
         track_list.auto_column_width_enabled(),
@@ -930,6 +956,8 @@ fn show_window(
         }),
         initial_wheel_scroll_rows,
         Rc::clone(&on_wheel_scroll_rows_changed),
+        delete_action.get(),
+        on_delete_action_changed,
         initial_fade_pause_resume_enabled,
         Rc::clone(&on_fade_pause_resume_changed),
         initial_fade_seek_enabled,

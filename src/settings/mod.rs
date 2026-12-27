@@ -10,6 +10,7 @@ use adw::gtk;
 use adw::prelude::*;
 use adw::{Application, ApplicationWindow, PreferencesPage};
 
+use crate::app_state::DeleteAction;
 use crate::playback::ReplayGainMode;
 use crate::settings::library::build_library_page;
 use crate::sidebar_template::SidebarTemplateCollection;
@@ -32,6 +33,8 @@ impl SettingsWindow {
         on_launch_fullscreen_changed: Rc<dyn Fn(bool)>,
         wheel_scroll_rows: u32,
         on_wheel_scroll_rows_changed: Rc<dyn Fn(u32)>,
+        delete_action: DeleteAction,
+        on_delete_action_changed: Rc<dyn Fn(DeleteAction)>,
         fade_pause_resume_enabled: bool,
         on_fade_pause_resume_changed: Rc<dyn Fn(bool)>,
         fade_seek_enabled: bool,
@@ -154,6 +157,23 @@ impl SettingsWindow {
         wheel_scroll_row.set_activatable_widget(Some(&wheel_scroll_spin));
         list_scroll_group.add(&wheel_scroll_row);
         general_page.add(&list_scroll_group);
+
+        let deletion_group = adw::PreferencesGroup::new();
+        deletion_group.set_title("Видалення");
+
+        let deletion_row = adw::ActionRow::new();
+        deletion_row.set_title("Дія під час видалення");
+        let delete_action_dropdown =
+            gtk::DropDown::from_strings(&["Перемістити в кошик", "Видаляти назавжди"]);
+        delete_action_dropdown.set_valign(gtk::Align::Center);
+        delete_action_dropdown.set_selected(delete_action.index());
+        delete_action_dropdown.connect_selected_notify(move |dropdown| {
+            on_delete_action_changed(DeleteAction::from_index(dropdown.selected()));
+        });
+        deletion_row.add_suffix(&delete_action_dropdown);
+        deletion_row.set_activatable_widget(Some(&delete_action_dropdown));
+        deletion_group.add(&deletion_row);
+        general_page.add(&deletion_group);
 
         let library_page = build_library_page(&window);
         let templates_page =

@@ -21,6 +21,23 @@ pub(crate) struct PlaybackQueue {
 
 impl PlaybackQueue {
     pub fn set_library_order(&mut self, order: Vec<PathBuf>, current: Option<&Path>) {
+        let available: HashSet<PathBuf> = order.iter().cloned().collect();
+        let previous_index = self.history_index;
+        let mut retained_history = Vec::with_capacity(self.history.len());
+        let mut retained_index = None;
+        for (index, path) in self.history.iter().enumerate() {
+            let is_current = current.is_some_and(|current| current == path.as_path());
+            if available.contains(path) || is_current {
+                if previous_index == Some(index) {
+                    retained_index = Some(retained_history.len());
+                }
+                retained_history.push(path.clone());
+            }
+        }
+        self.history = retained_history;
+        self.history_index = retained_index;
+        self.shuffle_played.retain(|path| available.contains(path));
+
         if self.library_order != order {
             self.library_order = order;
             if self.shuffle_enabled {
@@ -281,6 +298,25 @@ mod tests {
 
     fn library(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(|name| path(name)).collect()
+    }
+
+    #[test]
+    fn removed_tracks_are_pruned_from_shuffle_history() {
+        let mut queue = PlaybackQueue::default();
+        queue.set_library_order(library(&["alpha", "beta", "gamma"]), None);
+        queue.set_shuffle_enabled(true, None);
+        queue.select_track(&path("alpha"));
+
+        let second = queue
+            .next(Some(&path("alpha")), RepeatMode::Off, true)
+            .unwrap();
+        let third = queue.next(Some(&second), RepeatMode::Off, true).unwrap();
+        queue.set_library_order(vec![path("alpha"), third.clone()], Some(&third));
+
+        assert_eq!(
+            queue.previous(Some(&third), RepeatMode::Off, true),
+            Some(path("alpha"))
+        );
     }
 
     #[test]
