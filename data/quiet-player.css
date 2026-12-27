@@ -1395,3 +1395,60 @@ button.quiet-player-track-info-cover-menu-item {
 button.quiet-player-track-info-cover-menu-item label {
     font-weight: 400;
 }
+
+
+/* -------------------------- Playback queue --------------------------- */
+.quiet-player-queue-button {
+    margin-right: 4px;
+}
+
+.quiet-player-queue-button:dir(rtl) {
+    margin-left: 4px;
+    margin-right: 0;
+}
+
+.quiet-player-queue-popover {
+    min-width: 310px;
+    padding: 8px;
+}
+
+.quiet-player-queue-scroll {
+    min-width: 310px;
+}
+
+.quiet-player-queue-row {
+    min-height: 48px;
+    padding: 5px 6px;
+    border-radius: 8px;
+}
+
+.quiet-player-queue-track-labels {
+    border-spacing: 2px;
+}
+
+.quiet-player-queue-track-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.quiet-player-queue-track-subtitle {
+    font-size: 11px;
+    color: #969696;
+}
+
+button.quiet-player-queue-delete-button {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 7px;
+}
+
+.quiet-player-queue-separator {
+    margin: 5px 0;
+}
+
+button.quiet-player-queue-clear-button {
+    min-height: 34px;
+    padding: 0 8px;
+    border-radius: 7px;
+}

@@ -27,6 +27,7 @@ use crate::side_bar::{
 };
 use crate::sidebar_template::{AudioTag, SidebarTemplateCollection, TagFilter};
 use crate::tool_bar::library_info::{LibraryInfoPopover, LibrarySummary};
+use crate::tool_bar::queue::QueuePopover;
 use crate::tool_bar::ToolBar;
 use crate::track_list::{TrackList, ViewState as TrackListViewState};
 
@@ -346,6 +347,7 @@ fn show_window(
     let playback_queue = Rc::new(RefCell::new(PlaybackQueue::default()));
     let playback_queue_ready = Rc::new(Cell::new(false));
     let queue_order_revision = Rc::new(Cell::new(u64::MAX));
+    let queue_popover_slot: Rc<RefCell<Option<QueuePopover>>> = Rc::new(RefCell::new(None));
 
     let on_previous_track: Rc<dyn Fn()> = {
         let controller = Rc::clone(&controller);
@@ -374,6 +376,7 @@ fn show_window(
         let queue = Rc::clone(&playback_queue);
         let queue_ready = Rc::clone(&playback_queue_ready);
         let main_bar_slot = Rc::clone(&main_bar_slot);
+        let queue_popover_slot = Rc::clone(&queue_popover_slot);
         Rc::new(move || {
             if !queue_ready.get() {
                 return;
@@ -387,6 +390,9 @@ fn show_window(
             );
             if let Some(path) = path {
                 open_track(&controller, &main_bar_slot, &path);
+            }
+            if let Some(popover) = queue_popover_slot.borrow().as_ref() {
+                popover.refresh();
             }
         })
     };
@@ -524,8 +530,15 @@ fn show_window(
     let main_bar_for_track_update = Rc::clone(&main_bar_slot);
     let controller_for_track_update = Rc::clone(&controller);
     let queue_for_track_update = Rc::clone(&playback_queue);
+    let queue_popover_for_track_update = Rc::clone(&queue_popover_slot);
     let window_for_track_update = window.downgrade();
     let on_tracks_updated: Rc<dyn Fn(Vec<TrackInfo>)> = Rc::new(move |tracks| {
+        queue_for_track_update
+            .borrow_mut()
+            .update_queued_tracks(&tracks);
+        if let Some(popover) = queue_popover_for_track_update.borrow().as_ref() {
+            popover.refresh();
+        }
         if let Some(side_bar) = side_bar_for_track_update.borrow().as_ref() {
             side_bar.set_tracks(&tracks);
         }
@@ -552,7 +565,7 @@ fn show_window(
                 // Deleting the currently playing file must not leave stale playback
                 // metadata or a history entry pointing to a file that no longer exists.
                 controller_for_track_update.stop();
-                *queue_for_track_update.borrow_mut() = PlaybackQueue::default();
+                queue_for_track_update.borrow_mut().reset_navigation();
                 if let Some(main_bar) = main_bar_for_track_update.borrow().as_ref() {
                     main_bar.clear_track_info();
                     main_bar.update(&controller_for_track_update.snapshot());
@@ -573,6 +586,17 @@ fn show_window(
             }
         });
     });
+    let queue_for_add_to_queue = Rc::clone(&playback_queue);
+    let queue_popover_for_add = Rc::clone(&queue_popover_slot);
+    let on_add_to_queue: Rc<dyn Fn(Vec<TrackInfo>)> = Rc::new(move |tracks| {
+        let added = queue_for_add_to_queue.borrow_mut().enqueue_tracks(&tracks);
+        if added > 0 {
+            if let Some(popover) = queue_popover_for_add.borrow().as_ref() {
+                popover.refresh();
+            }
+        }
+    });
+
     let track_list = TrackList::new(
         move |path, track_list_view_state| {
             let side_bar_state = side_bar_for_track_activation
@@ -599,6 +623,7 @@ fn show_window(
         },
         Rc::clone(&on_track_info),
         Rc::clone(&on_tracks_updated),
+        Rc::clone(&on_add_to_queue),
         initial_sort_state,
         initial_auto_column_width,
         initial_ignore_articles_in_artist_sorting,
@@ -1258,6 +1283,22 @@ fn show_window(
     equalizer_button.connect_clicked(move |_| equalizer_window_for_button.present());
     tool_bar.panel().append(&equalizer_button);
 
+    let main_bar_for_queue_hidden = main_bar.clone();
+    let window_for_queue_hidden = window.downgrade();
+    let on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>)> = Rc::new(move |focus_before_refresh| {
+        let main_bar = main_bar_for_queue_hidden.clone();
+        let window = window_for_queue_hidden.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(window) = window.upgrade() {
+                main_bar
+                    .clear_search_focus_after_queue_refresh(&window, focus_before_refresh.as_ref());
+            }
+        });
+    });
+    let queue_popover = QueuePopover::new(Rc::clone(&playback_queue), on_queue_refresh);
+    *queue_popover_slot.borrow_mut() = Some(queue_popover.clone());
+    tool_bar.panel().append(queue_popover.widget());
+
     let settings_icon_file = gio::File::for_path(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("data/icons/hicolor/scalable/actions/preferences-system-symbolic.svg"),
@@ -1333,6 +1374,7 @@ fn show_window(
     let pending_tracks_for_scan = Arc::clone(&pending_tracks);
     let scan_progress_for_scan = Arc::clone(&scan_progress);
     let playback_queue_for_scan = Rc::clone(&playback_queue);
+    let queue_popover_for_scan = Rc::clone(&queue_popover_slot);
     let playback_queue_ready_for_scan = Rc::clone(&playback_queue_ready);
     let queue_order_revision_for_scan = Rc::clone(&queue_order_revision);
     let controller_for_scan = Rc::clone(&controller);
@@ -1359,6 +1401,12 @@ fn show_window(
             library_info_for_scan.set_summary(&summary);
             side_bar_for_scan.set_tracks(&tracks);
             track_list_for_scan.set_tracks(&tracks);
+            playback_queue_for_scan
+                .borrow_mut()
+                .update_queued_tracks(&tracks);
+            if let Some(popover) = queue_popover_for_scan.borrow().as_ref() {
+                popover.refresh();
+            }
             // set_tracks() retains TrackList.sort_state and sorts the newly scanned
             // library with it; persist it as part of this refresh boundary too.
             persist_sort_state(&app_state_for_scan, track_list_for_scan.sort_state());
@@ -1420,6 +1468,7 @@ fn show_window(
     let controller_for_timer = Rc::clone(&controller);
     let track_list_for_timer = track_list.clone();
     let playback_queue_for_timer = Rc::clone(&playback_queue);
+    let queue_popover_for_timer = Rc::clone(&queue_popover_slot);
     let playback_queue_ready_for_timer = Rc::clone(&playback_queue_ready);
     let queue_order_revision_for_timer = Rc::clone(&queue_order_revision);
     let main_bar_slot_for_timer = Rc::clone(&main_bar_slot);
@@ -1473,6 +1522,9 @@ fn show_window(
                 );
                 if let Some(next_path) = next_path {
                     open_track(&controller_for_timer, &main_bar_slot_for_timer, &next_path);
+                }
+                if let Some(popover) = queue_popover_for_timer.borrow().as_ref() {
+                    popover.refresh();
                 }
             }
         }

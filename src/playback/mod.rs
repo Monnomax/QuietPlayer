@@ -7,7 +7,7 @@ mod queue;
 pub mod replaygain;
 mod state;
 
-pub(crate) use queue::PlaybackQueue;
+pub(crate) use queue::{PlaybackQueue, QueuedTrack};
 
 pub use replaygain::{ReplayGainInfo, ReplayGainMode};
 pub use state::{

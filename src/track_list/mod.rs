@@ -92,6 +92,7 @@ impl TrackList {
             ),
         >,
         on_tracks_updated: Rc<dyn Fn(Vec<TrackInfo>)>,
+        on_add_to_queue: Rc<dyn Fn(Vec<TrackInfo>)>,
         initial_sort_state: SortState,
         initial_auto_column_width: bool,
         initial_ignore_articles_in_artist_sorting: bool,
@@ -146,6 +147,7 @@ impl TrackList {
         let tracks_for_context = Rc::clone(&tracks);
         let indices_for_context = Rc::clone(&visible_track_indices);
         let on_track_info_for_context = Rc::clone(&on_track_info);
+        let on_add_to_queue_for_context = Rc::clone(&on_add_to_queue);
         let track_info_update_slot_for_context = Rc::clone(&track_info_update_slot);
         let delete_action_for_setup = Rc::clone(&delete_action);
         let delete_confirmation_for_setup = Rc::clone(&delete_confirmation_required);
@@ -181,6 +183,12 @@ impl TrackList {
 
             let context_menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
             context_menu.add_css_class("quiet-player-track-context-menu");
+            let add_to_queue_button = gtk::Button::with_label("Додати до черги");
+            add_to_queue_button.set_has_frame(false);
+            add_to_queue_button.add_css_class("flat");
+            add_to_queue_button.add_css_class("quiet-player-track-context-menu-item");
+            context_menu.append(&add_to_queue_button);
+
             let info_button = gtk::Button::with_label("Інформація");
             info_button.set_has_frame(false);
             info_button.add_css_class("flat");
@@ -195,6 +203,58 @@ impl TrackList {
             context_menu.append(&delete_button);
             popover.set_child(Some(&context_menu));
             popover.set_parent(&row);
+
+            let item_for_queue = item_weak.clone();
+            let tracks_for_queue = Rc::clone(&tracks_for_context);
+            let indices_for_queue = Rc::clone(&indices_for_context);
+            let selection_for_queue = selection_model_for_context.clone();
+            let callback_for_queue = Rc::clone(&on_add_to_queue_for_context);
+            let popover_for_queue = popover.downgrade();
+            add_to_queue_button.connect_clicked(move |_| {
+                let Some(item) = item_for_queue.upgrade() else {
+                    return;
+                };
+                let position = item.position();
+                if position == u32::MAX {
+                    return;
+                }
+
+                let selected_tracks = {
+                    let current_tracks = tracks_for_queue.borrow();
+                    let visible_indices = indices_for_queue.borrow();
+                    visible_indices
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(visible_position, track_index)| {
+                            if selection_for_queue.is_selected(visible_position as u32) {
+                                current_tracks.get(*track_index).cloned()
+                            } else {
+                                None
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let selected_tracks = if selected_tracks.is_empty() {
+                    let current_tracks = tracks_for_queue.borrow();
+                    indices_for_queue
+                        .borrow()
+                        .get(position as usize)
+                        .and_then(|track_index| current_tracks.get(*track_index))
+                        .cloned()
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                } else {
+                    selected_tracks
+                };
+                if selected_tracks.is_empty() {
+                    return;
+                }
+
+                if let Some(popover) = popover_for_queue.upgrade() {
+                    popover.popdown();
+                }
+                callback_for_queue(selected_tracks);
+            });
 
             let item_for_info = item_weak.clone();
             let tracks_for_info = Rc::clone(&tracks_for_context);

@@ -361,6 +361,25 @@ impl MainBar {
         }
     }
 
+    /// Clear SearchEntry focus only when queue UI changes moved focus there,
+    /// preserving SearchEntry focus that existed before the update.
+    pub fn clear_search_focus_after_queue_refresh(
+        &self,
+        window: &adw::ApplicationWindow,
+        focus_before_refresh: Option<&gtk::Widget>,
+    ) {
+        let focus_was_search_entry = focus_before_refresh
+            .map(widget_is_inside_search_entry)
+            .unwrap_or(false);
+        let focus_is_search_entry = gtk::prelude::GtkWindowExt::focus(window)
+            .map(|focused| widget_is_inside_search_entry(&focused))
+            .unwrap_or(false);
+
+        if focus_is_search_entry && !focus_was_search_entry {
+            gtk::prelude::GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
+        }
+    }
+
     pub fn clear_track_info(&self) {
         self.info.set_metadata("", "");
         self.artwork.set_artwork(None, None);

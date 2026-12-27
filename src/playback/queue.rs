@@ -1,11 +1,22 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
+
+use crate::media::library::TrackInfo;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::state::RepeatMode;
+
+#[derive(Clone, Debug)]
+pub(crate) struct QueuedTrack {
+    pub id: u64,
+    pub path: PathBuf,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+}
 
 /// Tracks the visible library order, the shuffle bag and navigation history.
 /// The history makes Previous/Next reversible without consuming another random item.
@@ -17,9 +28,76 @@ pub(crate) struct PlaybackQueue {
     shuffle_played: HashSet<PathBuf>,
     history: Vec<PathBuf>,
     history_index: Option<usize>,
+    manual_queue: VecDeque<QueuedTrack>,
+    next_queue_id: u64,
+    resume_after_queue: Option<PathBuf>,
+    resume_after_queue_set: bool,
+    queue_history: Vec<PathBuf>,
+    queue_history_index: Option<usize>,
+    queue_history_active: bool,
 }
 
 impl PlaybackQueue {
+    pub fn enqueue_tracks(&mut self, tracks: &[TrackInfo]) -> usize {
+        for track in tracks {
+            let id = self.next_queue_id;
+            self.next_queue_id = self.next_queue_id.wrapping_add(1);
+            self.manual_queue.push_back(QueuedTrack {
+                id,
+                path: track.path.clone(),
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                album: track.album.clone(),
+            });
+        }
+        tracks.len()
+    }
+
+    pub fn queued_tracks(&self) -> Vec<QueuedTrack> {
+        self.manual_queue.iter().cloned().collect()
+    }
+
+    pub fn remove_queued(&mut self, id: u64) -> bool {
+        let previous_len = self.manual_queue.len();
+        self.manual_queue.retain(|track| track.id != id);
+        self.manual_queue.len() != previous_len
+    }
+
+    pub fn clear_manual_queue(&mut self) {
+        self.manual_queue.clear();
+        // Keep the reserved library successor: clearing the remaining queue
+        // must resume the sequence that was active before the first queued item.
+    }
+
+    pub fn update_queued_tracks(&mut self, tracks: &[TrackInfo]) {
+        let available: HashMap<PathBuf, &TrackInfo> = tracks
+            .iter()
+            .map(|track| (track.path.clone(), track))
+            .collect();
+        self.manual_queue.retain_mut(|queued| {
+            let Some(track) = available.get(&queued.path) else {
+                return false;
+            };
+            queued.title.clone_from(&track.title);
+            queued.artist.clone_from(&track.artist);
+            queued.album.clone_from(&track.album);
+            true
+        });
+    }
+
+    /// Clear navigation state after the current file disappears, preserving
+    /// any other tracks that the user has explicitly queued.
+    pub fn reset_navigation(&mut self) {
+        self.history.clear();
+        self.history_index = None;
+        self.shuffle_remaining.clear();
+        self.shuffle_played.clear();
+        self.resume_after_queue = None;
+        self.resume_after_queue_set = false;
+        self.queue_history.clear();
+        self.queue_history_index = None;
+        self.queue_history_active = false;
+    }
     pub fn set_library_order(&mut self, order: Vec<PathBuf>, current: Option<&Path>) {
         let available: HashSet<PathBuf> = order.iter().cloned().collect();
         let previous_index = self.history_index;
@@ -37,6 +115,22 @@ impl PlaybackQueue {
         self.history = retained_history;
         self.history_index = retained_index;
         self.shuffle_played.retain(|path| available.contains(path));
+        if self
+            .resume_after_queue
+            .as_ref()
+            .is_some_and(|path| !available.contains(path))
+        {
+            self.resume_after_queue = None;
+        }
+        if self
+            .queue_history
+            .iter()
+            .any(|path| !available.contains(path) && current != Some(path.as_path()))
+        {
+            self.queue_history.clear();
+            self.queue_history_index = None;
+            self.queue_history_active = false;
+        }
 
         if self.library_order != order {
             self.library_order = order;
@@ -56,6 +150,9 @@ impl PlaybackQueue {
         }
 
         self.shuffle_enabled = enabled;
+        self.queue_history.clear();
+        self.queue_history_index = None;
+        self.queue_history_active = false;
         self.history.clear();
         if let Some(current) = current {
             self.history.push(current.to_path_buf());
@@ -73,6 +170,11 @@ impl PlaybackQueue {
 
     /// Record an explicit track selection, starting a new navigation branch.
     pub fn select_track(&mut self, path: &Path) {
+        self.resume_after_queue = None;
+        self.resume_after_queue_set = false;
+        self.queue_history.clear();
+        self.queue_history_index = None;
+        self.queue_history_active = false;
         self.record_track(path);
     }
 
@@ -84,8 +186,9 @@ impl PlaybackQueue {
     ) -> Option<PathBuf> {
         self.set_shuffle_enabled(shuffle_enabled, current);
         self.sync_current(current);
-        let current = current?;
 
+        // In shuffle mode, replay the forward navigation history before
+        // consuming another manually queued item.
         if self.shuffle_enabled {
             if let Some(index) = self.history_index {
                 if index + 1 < self.history.len() {
@@ -94,6 +197,70 @@ impl PlaybackQueue {
                     return self.history.get(next_index).cloned();
                 }
             }
+        }
+
+        // In sequential mode, preserve the short playback history created by
+        // a manual-queue session so Previous/Next can traverse queued entries.
+        if !self.shuffle_enabled && self.queue_history_active {
+            if let Some(index) = self.queue_history_index {
+                if index + 1 < self.queue_history.len() {
+                    let next_index = index + 1;
+                    self.queue_history_index = Some(next_index);
+                    return self.queue_history.get(next_index).cloned();
+                }
+            }
+        }
+
+        if !self.manual_queue.is_empty() {
+            if !self.resume_after_queue_set {
+                self.resume_after_queue_set = true;
+                self.resume_after_queue =
+                    current.and_then(|path| self.reserve_next_after_current(path, repeat_mode));
+                if !self.shuffle_enabled {
+                    self.queue_history.clear();
+                    if let Some(current) = current {
+                        self.queue_history.push(current.to_path_buf());
+                        self.queue_history_index = Some(0);
+                        self.queue_history_active = true;
+                    } else {
+                        self.queue_history_index = None;
+                        self.queue_history_active = false;
+                    }
+                }
+            }
+
+            if let Some(queued) = self.manual_queue.pop_front() {
+                if !self.shuffle_enabled {
+                    self.record_queue_history(&queued.path);
+                }
+                self.record_track(&queued.path);
+                return Some(queued.path);
+            }
+        }
+
+        if self.resume_after_queue_set {
+            self.resume_after_queue_set = false;
+            let next_path = self.resume_after_queue.take();
+            if let Some(path) = next_path.as_deref() {
+                if !self.shuffle_enabled && self.queue_history_active {
+                    self.record_queue_history(path);
+                }
+                self.record_track(path);
+            } else {
+                self.queue_history.clear();
+                self.queue_history_index = None;
+                self.queue_history_active = false;
+            }
+            return next_path;
+        }
+
+        let current = current?;
+        if !self.shuffle_enabled && self.queue_history_active {
+            // The first ordinary step after the reserved successor returns to
+            // the original library navigation behavior.
+            self.queue_history.clear();
+            self.queue_history_index = None;
+            self.queue_history_active = false;
         }
 
         let next_path = if self.shuffle_enabled {
@@ -129,7 +296,48 @@ impl PlaybackQueue {
             return None;
         }
 
+        if self.queue_history_active {
+            if let Some(index) = self.queue_history_index {
+                if index > 0 {
+                    let previous_index = index - 1;
+                    self.queue_history_index = Some(previous_index);
+                    return self.queue_history.get(previous_index).cloned();
+                }
+            }
+            self.queue_history.clear();
+            self.queue_history_index = None;
+            self.queue_history_active = false;
+        }
+
         self.previous_in_library_order(current, repeat_mode)
+    }
+
+    fn reserve_next_after_current(
+        &mut self,
+        current: &Path,
+        repeat_mode: RepeatMode,
+    ) -> Option<PathBuf> {
+        if self.shuffle_enabled {
+            if let Some(index) = self.history_index {
+                if let Some(next) = self.history.get(index + 1) {
+                    return Some(next.clone());
+                }
+            }
+            self.next_shuffled(current, repeat_mode)
+        } else {
+            self.next_in_library_order(current, repeat_mode)
+        }
+    }
+
+    fn record_queue_history(&mut self, path: &Path) {
+        if let Some(index) = self.queue_history_index {
+            self.queue_history.truncate(index + 1);
+        } else {
+            self.queue_history.clear();
+        }
+        self.queue_history.push(path.to_path_buf());
+        self.queue_history_index = Some(self.queue_history.len() - 1);
+        self.queue_history_active = true;
     }
 
     fn current_path(&self) -> Option<&Path> {
@@ -289,8 +497,10 @@ fn shuffle_paths(paths: &mut [PathBuf]) {
 mod tests {
     use super::PlaybackQueue;
     use crate::playback::RepeatMode;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::path::{Path, PathBuf};
+
+    use crate::media::library::TrackInfo;
 
     fn path(name: &str) -> PathBuf {
         PathBuf::from(format!("/music/{name}.flac"))
@@ -298,6 +508,129 @@ mod tests {
 
     fn library(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(|name| path(name)).collect()
+    }
+
+    fn track(name: &str) -> TrackInfo {
+        TrackInfo {
+            path: path(name),
+            title: name.to_owned(),
+            artist: "Artist".to_owned(),
+            album: "Album".to_owned(),
+            track_number: None,
+            disc_number: None,
+            metadata: HashMap::new(),
+            duration: "0:00".to_owned(),
+        }
+    }
+
+    #[test]
+    fn manual_queue_plays_before_the_original_library_successor() {
+        let mut queue = PlaybackQueue::default();
+        queue.set_library_order(library(&["alpha", "beta", "gamma"]), None);
+        queue.select_track(&path("alpha"));
+        queue.enqueue_tracks(&[track("x"), track("y")]);
+
+        assert_eq!(
+            queue.next(Some(&path("alpha")), RepeatMode::Off, false),
+            Some(path("x"))
+        );
+        assert_eq!(
+            queue.next(Some(&path("x")), RepeatMode::Off, false),
+            Some(path("y"))
+        );
+        assert_eq!(
+            queue.next(Some(&path("y")), RepeatMode::Off, false),
+            Some(path("beta"))
+        );
+    }
+
+    #[test]
+    fn repeated_queue_entries_have_distinct_ids_and_are_removed_individually() {
+        let mut queue = PlaybackQueue::default();
+        queue.enqueue_tracks(&[track("x"), track("x")]);
+        let entries = queue.queued_tracks();
+        assert_eq!(entries.len(), 2);
+        assert_ne!(entries[0].id, entries[1].id);
+        assert!(queue.remove_queued(entries[0].id));
+        let remaining = queue.queued_tracks();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, entries[1].id);
+    }
+
+    #[test]
+    fn clearing_remaining_queue_keeps_the_reserved_library_successor() {
+        let mut queue = PlaybackQueue::default();
+        queue.set_library_order(library(&["alpha", "beta", "gamma"]), None);
+        queue.select_track(&path("alpha"));
+        queue.enqueue_tracks(&[track("x"), track("y")]);
+
+        assert_eq!(
+            queue.next(Some(&path("alpha")), RepeatMode::Off, false),
+            Some(path("x"))
+        );
+        queue.clear_manual_queue();
+        assert_eq!(
+            queue.next(Some(&path("x")), RepeatMode::Off, false),
+            Some(path("beta"))
+        );
+    }
+
+    #[test]
+    fn shuffle_next_replays_forward_history_before_consuming_pending_manual_queue() {
+        let mut queue = PlaybackQueue::default();
+        queue.set_library_order(library(&["alpha", "beta", "gamma", "delta"]), None);
+        queue.set_shuffle_enabled(true, None);
+        queue.select_track(&path("alpha"));
+        queue.enqueue_tracks(&[track("x"), track("y")]);
+
+        let first = queue
+            .next(Some(&path("alpha")), RepeatMode::Off, true)
+            .unwrap();
+        let second = queue.next(Some(&first), RepeatMode::Off, true).unwrap();
+        let resumed = queue.next(Some(&second), RepeatMode::Off, true).unwrap();
+
+        assert_eq!(
+            queue.previous(Some(&resumed), RepeatMode::Off, true),
+            Some(second.clone())
+        );
+        queue.enqueue_tracks(&[track("z")]);
+        assert_eq!(
+            queue.next(Some(&second), RepeatMode::Off, true),
+            Some(resumed.clone())
+        );
+        assert_eq!(
+            queue.next(Some(&resumed), RepeatMode::Off, true),
+            Some(path("z"))
+        );
+    }
+
+    #[test]
+    fn previous_and_next_navigate_through_a_manual_queue_session() {
+        let mut queue = PlaybackQueue::default();
+        queue.set_library_order(library(&["alpha", "beta", "gamma"]), None);
+        queue.select_track(&path("alpha"));
+        queue.enqueue_tracks(&[track("x"), track("y")]);
+
+        assert_eq!(
+            queue.next(Some(&path("alpha")), RepeatMode::Off, false),
+            Some(path("x"))
+        );
+        assert_eq!(
+            queue.next(Some(&path("x")), RepeatMode::Off, false),
+            Some(path("y"))
+        );
+        assert_eq!(
+            queue.next(Some(&path("y")), RepeatMode::Off, false),
+            Some(path("beta"))
+        );
+        assert_eq!(
+            queue.previous(Some(&path("beta")), RepeatMode::Off, false),
+            Some(path("y"))
+        );
+        assert_eq!(
+            queue.next(Some(&path("y")), RepeatMode::Off, false),
+            Some(path("beta"))
+        );
     }
 
     #[test]

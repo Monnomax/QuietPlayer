@@ -1,5 +1,6 @@
 pub mod add_files;
 pub mod library_info;
+pub mod queue;
 
 use adw::gtk;
 use adw::prelude::*;
