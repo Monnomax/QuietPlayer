@@ -170,6 +170,13 @@ pub fn present_multiple_details(
         "Застосувати змінені властивості до всіх вибраних треків",
     ));
     let patch_state = Rc::new(RefCell::new(MultiTrackDetailsPatch::default()));
+    let close_without_confirmation = Rc::new(Cell::new(false));
+    let patch_state_for_close_guard = Rc::clone(&patch_state);
+    install_track_info_close_guard(
+        &window,
+        move || patch_state_for_close_guard.borrow().has_changes(),
+        Rc::clone(&close_without_confirmation),
+    );
 
     let details_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
     details_page.set_hexpand(true);
@@ -225,7 +232,11 @@ pub fn present_multiple_details(
     actions.add_css_class("quiet-player-track-info-footer-actions");
     let cancel_button = gtk::Button::with_label("Скасувати");
     let cancel_window = window.clone();
-    cancel_button.connect_clicked(move |_| cancel_window.close());
+    let close_without_confirmation_for_cancel = Rc::clone(&close_without_confirmation);
+    cancel_button.connect_clicked(move |_| {
+        close_without_confirmation_for_cancel.set(true);
+        cancel_window.close();
+    });
 
     let selected_tracks = tracks.to_vec();
     let patch_for_save = Rc::clone(&patch_state);
@@ -341,6 +352,17 @@ pub fn present(
     let current_track_path = Rc::new(RefCell::new(track.path.clone()));
     let lyrics_edit_state = Rc::new(RefCell::new(None::<(PathBuf, String)>));
     let details_edit_state = Rc::new(RefCell::new(None::<(PathBuf, TrackDetailsEditValues)>));
+    let close_without_confirmation = Rc::new(Cell::new(false));
+    let lyrics_edit_state_for_close_guard = Rc::clone(&lyrics_edit_state);
+    let details_edit_state_for_close_guard = Rc::clone(&details_edit_state);
+    install_track_info_close_guard(
+        &window,
+        move || {
+            lyrics_edit_state_for_close_guard.borrow().is_some()
+                || details_edit_state_for_close_guard.borrow().is_some()
+        },
+        Rc::clone(&close_without_confirmation),
+    );
     let lyrics_save_button_slot = Rc::new(RefCell::new(None::<gtk::Button>));
     install_details_editor_tracking(
         &details_page,
@@ -579,7 +601,9 @@ pub fn present(
 
     let cancel_button = gtk::Button::with_label("Скасувати");
     let cancel_window = window.clone();
+    let close_without_confirmation_for_cancel = Rc::clone(&close_without_confirmation);
     cancel_button.connect_clicked(move |_| {
+        close_without_confirmation_for_cancel.set(true);
         cancel_window.close();
     });
 
@@ -620,6 +644,43 @@ pub fn present(
 
     window.set_content(Some(&root));
     window.present();
+}
+
+fn install_track_info_close_guard(
+    window: &adw::Window,
+    has_pending_changes: impl Fn() -> bool + 'static,
+    close_without_confirmation: Rc<Cell<bool>>,
+) {
+    window.connect_close_request(move |window| {
+        if close_without_confirmation.get() || !has_pending_changes() {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        let parent: &gtk::Window = window.upcast_ref();
+        let dialog = adw::MessageDialog::new(
+            Some(parent),
+            Some("Незбережені зміни"),
+            Some("Є незбережені зміни. Закрити вікно без їх збереження?"),
+        );
+        dialog.add_response("keep-editing", "Продовжити редагування");
+        dialog.add_response("discard", "Відкинути зміни");
+        dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some("keep-editing"));
+        dialog.set_close_response("keep-editing");
+
+        let window = window.downgrade();
+        let close_without_confirmation = Rc::clone(&close_without_confirmation);
+        dialog.choose(None::<&adw::gio::Cancellable>, move |response| {
+            if response.as_str() == "discard" {
+                close_without_confirmation.set(true);
+                if let Some(window) = window.upgrade() {
+                    window.close();
+                }
+            }
+        });
+
+        gtk::glib::Propagation::Stop
+    });
 }
 
 /// Installs window interactions that are active only over the TopBar.
