@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::gtk;
@@ -20,7 +21,9 @@ impl QueuePopover {
         queue: Rc<RefCell<PlaybackQueue>>,
         on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>)>,
     ) -> Self {
-        let image = gtk::Image::from_icon_name("ui-menu-symbolic");
+        let icon_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("data/icons/hicolor/scalable/actions/playback-menu-symbolic.svg");
+        let image = gtk::Image::from_file(icon_path);
         image.set_pixel_size(16);
         image.add_css_class("quiet-player-settings-icon");
 
