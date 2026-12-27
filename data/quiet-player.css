@@ -68,31 +68,16 @@ popover.background.quiet-player-popup button.flat.quiet-player-popup-item {
     font-weight: 400;
 }
 
-window.dark popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action):hover,
+window.dark popover.background.quiet-player-popup button.flat.quiet-player-popup-item:hover,
 window.dark popover.background.quiet-player-popup checkbutton:hover {
     background-color: rgba(255, 255, 255, 0.05);
     color: #e0e0e0;
 }
 
-window.light popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action):hover,
+window.light popover.background.quiet-player-popup button.flat.quiet-player-popup-item:hover,
 window.light popover.background.quiet-player-popup checkbutton:hover {
     background-color: rgba(0, 0, 0, 0.05);
     color: #252529;
-}
-
-/* Destructive popup items: preserve the error colour and add hover feedback. */
-popover.background.quiet-player-popup button.flat.quiet-player-popup-item.destructive-action {
-    color: @error_color;
-}
-
-window.dark popover.background.quiet-player-popup button.flat.quiet-player-popup-item.destructive-action:hover {
-    background-color: rgba(255, 255, 255, 0.05);
-    color: @error_color;
-}
-
-window.light popover.background.quiet-player-popup button.flat.quiet-player-popup-item.destructive-action:hover {
-    background-color: rgba(0, 0, 0, 0.05);
-    color: @error_color;
 }
 
 popover.background.quiet-player-popup button.flat.quiet-player-popup-item:disabled,
@@ -229,7 +214,7 @@ window.light .quiet-player-main-bar {
 }
 
 window.dark .quiet-player-info-box {
-    background-color: #282828;
+    background-color: #1e1e1e;
 }
 
 window.light .quiet-player-info-box {
@@ -272,7 +257,7 @@ window.light .quiet-player-info-box label.quiet-player-info-details {
 }
 
 window.dark .quiet-player-art-box {
-    background-color: #282828;
+    background-color: #1e1e1e;
 }
 
 window.light .quiet-player-art-box {
@@ -282,7 +267,7 @@ window.light .quiet-player-art-box {
 /* ----------------------------- SearchBox ---------------------------- */
 
 window.dark .quiet-player-search-entry {
-    background-color: #282828;
+    background-color: #1e1e1e;
     margin-right: 60px;
 }
 
@@ -299,7 +284,7 @@ window.light .quiet-player-search-entry {
 }
 
 window.dark .quiet-player-panel-separator {
-    background-color: #282828;
+    background-color: #1e1e1e;
 }
 
 window.light .quiet-player-panel-separator {
@@ -636,7 +621,7 @@ window.light .quiet-player-column-header .quiet-player-column-sort-icon {
 }
 
 window.dark .quiet-player-column-separator {
-    background-color: #282828;
+    background-color: #1e1e1e;
 }
 
 window.light .quiet-player-column-separator {
@@ -669,7 +654,7 @@ window.light .quiet-player-column-resize-handle:hover {
 }
 
 window.dark .quiet-player-track-row-odd {
-    background-color: #191919;
+    background-color: #181818;
 }
 
 window.dark .quiet-player-track-row-even {
@@ -753,7 +738,7 @@ window.light .quiet-player-empty-hint {
 }
 
 window.dark .quiet-player-sidebar-row-odd {
-    background-color: #191919;
+    background-color: #181818;
 }
 
 window.dark .quiet-player-sidebar-row-even {
@@ -1247,7 +1232,7 @@ entry.quiet-player-track-info-number-entry {
 }
 
 window.dark entry.quiet-player-track-info-value-entry {
-    background-color: #282828;
+    background-color: #1e1e1e;
     color: #aaaaaa;
 }
 
@@ -1318,7 +1303,7 @@ stackswitcher.quiet-player-track-info-switcher button label {
 
 window.dark stackswitcher.quiet-player-track-info-switcher button {
     color: #a6a6a6;
-    background-color: #282828;
+    background-color: #1e1e1e;
 }
 
 window.light stackswitcher.quiet-player-track-info-switcher button {
@@ -1394,7 +1379,7 @@ textview.quiet-player-track-info-lyrics-text {
 
 window.dark textview.quiet-player-track-info-lyrics-text {
     color: #e0e0e0;
-    background-color: #282828;
+    background-color: #1e1e1e;
 }
 
 window.light textview.quiet-player-track-info-lyrics-text {
