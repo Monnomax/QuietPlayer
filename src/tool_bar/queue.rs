@@ -39,11 +39,13 @@ impl QueuePopover {
         crate::tooltips::set_tooltip_text(&button, Some("Черга відтворення"));
 
         let popover = gtk::Popover::new();
+        popover.add_css_class("quiet-player-popup");
         popover.set_position(gtk::PositionType::Top);
         popover.set_has_arrow(true);
         popover.set_autohide(true);
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.add_css_class("quiet-player-popup-content");
         content.add_css_class("quiet-player-queue-popover");
         popover.set_child(Some(&content));
         button.set_popover(Some(&popover));
@@ -144,7 +146,7 @@ fn refresh_content(
     content.append(&scrolled);
 
     let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-    separator.add_css_class("quiet-player-queue-separator");
+    separator.add_css_class("quiet-player-popup-separator");
     content.append(&separator);
 
     let clear_button = gtk::Button::new();
@@ -155,7 +157,7 @@ fn refresh_content(
     clear_button.set_has_frame(false);
     clear_button.set_halign(gtk::Align::Fill);
     clear_button.add_css_class("flat");
-    clear_button.add_css_class("quiet-player-queue-clear-button");
+    clear_button.add_css_class("quiet-player-popup-item");
     crate::tooltips::set_tooltip_text(&clear_button, Some("Очистити чергу відтворення"));
 
     let queue_for_clear = Rc::clone(queue);
@@ -240,7 +242,7 @@ fn build_track_row(
     delete_button.set_valign(gtk::Align::Center);
     delete_button.set_visible(false);
     delete_button.add_css_class("flat");
-    delete_button.add_css_class("quiet-player-queue-delete-button");
+    delete_button.add_css_class("quiet-player-popup-icon-button");
     crate::tooltips::set_tooltip_text(&delete_button, Some("Видалити з черги"));
     row.append(&delete_button);
 

@@ -1,68 +1,121 @@
-/* ------------------------- Unified Popovers -------------------------- */
+/* ------------------------- Universal Popups -------------------------- */
 
-/* Усі GtkPopover використовують одну поверхню; розмір визначає вміст. */
-popover.background {
+/* Shared GtkPopover surface. Rust only opts a popover into this style system. */
+popover.background.quiet-player-popup {
     background-color: transparent;
     background-image: none;
     border: none;
     box-shadow: none;
 }
 
-popover.background > contents {
+popover.background.quiet-player-popup > contents {
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 10px;
+    border-radius: 15px;
     background-image: none;
 }
 
-window.dark popover.background > contents {
-    background-color: #282828;
-    border-color: rgba(255, 255, 255, 0.08);
+window.dark popover.background.quiet-player-popup > contents {
+    background-color: #1a1a1a;
+    border-color: rgba(255, 255, 255, 0.05);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
     color: #aaaaaa;
 }
 
-window.light popover.background > contents {
+window.light popover.background.quiet-player-popup > contents {
     background-color: #f5f5f6;
     border-color: rgba(0, 0, 0, 0.10);
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
     color: #252529;
 }
 
-window.dark popover.background > arrow {
-    background-color: #282828;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+/* GtkPopover draws the arrow itself; keep its border width equal to contents. */
+window.dark popover.background.quiet-player-popup > arrow {
+    background-color: #1a1a1a;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
-window.light popover.background > arrow {
+window.light popover.background.quiet-player-popup > arrow {
     background-color: #f5f5f6;
     border-bottom: 1px solid rgba(0, 0, 0, 0.10);
 }
 
-/* Однакова геометрія пунктів меню в усіх popup. */
-popover.background button.flat,
-popover.background checkbutton {
+/* Shared content padding; variants adapt the density without duplicating styles. */
+.quiet-player-popup-content {
+    padding: 8px;
+}
+
+.quiet-player-popup-content-compact {
+    padding: 4px;
+}
+
+.quiet-player-popup-content-wide {
+    padding: 8px 10px;
+}
+
+/* Standard interactive menu rows. */
+popover.background.quiet-player-popup button.flat.quiet-player-popup-item,
+popover.background.quiet-player-popup checkbutton {
     min-height: 34px;
-    padding: 0 10px;
-    border-radius: 6px;
+    padding: 0 11px;
+    border-radius: 10px;
     background-image: none;
     box-shadow: none;
 }
 
-popover.background button.flat {
+popover.background.quiet-player-popup button.flat.quiet-player-popup-item {
     background-color: transparent;
+    font-weight: 400;
 }
 
-window.dark popover.background button.flat:hover,
-window.dark popover.background checkbutton:hover {
-    background-color: rgba(255, 255, 255, 0.07);
+window.dark popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action):hover,
+window.dark popover.background.quiet-player-popup checkbutton:hover {
+    background-color: rgba(255, 255, 255, 0.05);
     color: #e0e0e0;
 }
 
-window.light popover.background button.flat:hover,
-window.light popover.background checkbutton:hover {
+window.light popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action):hover,
+window.light popover.background.quiet-player-popup checkbutton:hover {
     background-color: rgba(0, 0, 0, 0.05);
     color: #252529;
+}
+
+popover.background.quiet-player-popup button.flat.quiet-player-popup-item:disabled,
+popover.background.quiet-player-popup checkbutton:disabled {
+    opacity: 0.5;
+}
+
+/* Compact icon-only actions used at the end of popup rows. */
+popover.background.quiet-player-popup button.quiet-player-popup-icon-button {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 7px;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
+window.dark popover.background.quiet-player-popup button.quiet-player-popup-icon-button:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+window.light popover.background.quiet-player-popup button.quiet-player-popup-icon-button:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+/* Shared separator treatment. */
+separator.quiet-player-popup-separator {
+    min-height: 1px;
+    margin: 4px 0;
+}
+
+window.dark separator.quiet-player-popup-separator {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+window.light separator.quiet-player-popup-separator {
+    background-color: rgba(0, 0, 0, 0.10);
 }
 
 /* ------------------------------ MainBar ------------------------------ */
@@ -1027,7 +1080,6 @@ button.quiet-player-template-action-button {
 }
 
 .quiet-player-library-info-content {
-    padding: 8px 10px;
     border-spacing: 6px;
 }
 
@@ -1043,12 +1095,6 @@ button.quiet-player-template-action-button {
 
 .quiet-player-library-info-value {
     font-weight: 600;
-}
-
-.quiet-player-library-info-separator {
-    min-height: 1px;
-    margin-top: 3px;
-    margin-bottom: 3px;
 }
 
 /* ---------------------------- Track Info ----------------------------- */
@@ -1103,16 +1149,6 @@ label.quiet-player-track-info-label {
 
 label.quiet-player-track-info-value {
     font-size: 13px;
-}
-
-.quiet-player-track-context-menu {
-    padding: 4px;
-}
-
-button.quiet-player-track-context-menu-item {
-    min-height: 34px;
-    padding: 0 10px;
-    border-radius: 6px;
 }
 
 /* ---------------- Track Info: seamless surface and centered tabs ---------------- */
@@ -1317,12 +1353,6 @@ window.light stackswitcher.quiet-player-track-info-switcher button:checked:hover
     overflow: hidden;
 }
 
-button.quiet-player-track-info-cover-menu-item {
-    min-height: 34px;
-    padding: 0 10px;
-    border-radius: 6px;
-}
-
 .quiet-player-track-info-cover-placeholder {
     color: #929292;
     font-size: 13px;
@@ -1377,21 +1407,6 @@ frame.quiet-player-track-info-cover-frame {
     box-shadow: none;
 }
 
-box.quiet-player-track-info-cover-menu-content {
-    padding: 4px;
-}
-
-button.quiet-player-track-info-cover-menu-item {
-    min-height: 34px;
-    padding: 0 10px;
-    border-radius: 6px;
-    font-weight: 400;
-}
-
-button.quiet-player-track-info-cover-menu-item label {
-    font-weight: 400;
-}
-
 
 /* -------------------------- Playback queue --------------------------- */
 .quiet-player-queue-button {
@@ -1405,7 +1420,6 @@ button.quiet-player-track-info-cover-menu-item label {
 
 .quiet-player-queue-popover {
     min-width: 310px;
-    padding: 8px;
 }
 
 .quiet-player-queue-scroll {
@@ -1430,21 +1444,4 @@ button.quiet-player-track-info-cover-menu-item label {
 .quiet-player-queue-track-subtitle {
     font-size: 11px;
     color: #808080;
-}
-
-button.quiet-player-queue-delete-button {
-    min-width: 30px;
-    min-height: 30px;
-    padding: 0;
-    border-radius: 7px;
-}
-
-.quiet-player-queue-separator {
-    margin: 5px 0;
-}
-
-button.quiet-player-queue-clear-button {
-    min-height: 34px;
-    padding: 0 8px;
-    border-radius: 7px;
 }

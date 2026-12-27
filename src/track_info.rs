@@ -1783,10 +1783,11 @@ fn install_multi_cover_context_menu(
 ) {
     let popover = gtk::Popover::new();
     popover.set_has_arrow(false);
-    popover.add_css_class("quiet-player-track-info-cover-menu");
+    popover.add_css_class("quiet-player-popup");
 
     let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    menu.add_css_class("quiet-player-track-info-cover-menu-content");
+    menu.add_css_class("quiet-player-popup-content");
+    menu.add_css_class("quiet-player-popup-content-compact");
     let open_button = gtk::Button::new();
     let paste_button = gtk::Button::new();
     let delete_button = gtk::Button::new();
@@ -1803,7 +1804,7 @@ fn install_multi_cover_context_menu(
         button.set_hexpand(true);
         button.set_halign(gtk::Align::Fill);
         button.add_css_class("flat");
-        button.add_css_class("quiet-player-track-info-cover-menu-item");
+        button.add_css_class("quiet-player-popup-item");
         menu.append(button);
     }
     popover.set_child(Some(&menu));
@@ -2308,7 +2309,7 @@ fn install_cover_context_menu(
 ) {
     let popover = gtk::Popover::new();
     popover.set_has_arrow(false);
-    popover.add_css_class("quiet-player-track-info-cover-menu");
+    popover.add_css_class("quiet-player-popup");
 
     let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let open_button = gtk::Button::new();
@@ -2318,7 +2319,8 @@ fn install_cover_context_menu(
     let delete_button = gtk::Button::new();
     menu.set_hexpand(true);
     menu.set_halign(gtk::Align::Fill);
-    menu.add_css_class("quiet-player-track-info-cover-menu-content");
+    menu.add_css_class("quiet-player-popup-content");
+    menu.add_css_class("quiet-player-popup-content-compact");
 
     for (button, title) in [
         (&open_button, "Відкрити"),
@@ -2335,7 +2337,7 @@ fn install_cover_context_menu(
         button.set_hexpand(true);
         button.set_halign(gtk::Align::Fill);
         button.add_css_class("flat");
-        button.add_css_class("quiet-player-track-info-cover-menu-item");
+        button.add_css_class("quiet-player-popup-item");
         menu.append(button);
     }
     popover.set_child(Some(&menu));
@@ -3767,12 +3769,13 @@ fn install_lyrics_context_menu(
 ) {
     let popover = gtk::Popover::new();
     popover.set_has_arrow(false);
-    popover.add_css_class("quiet-player-track-info-cover-menu");
+    popover.add_css_class("quiet-player-popup");
 
     let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
     menu.set_hexpand(true);
     menu.set_halign(gtk::Align::Fill);
-    menu.add_css_class("quiet-player-track-info-cover-menu-content");
+    menu.add_css_class("quiet-player-popup-content");
+    menu.add_css_class("quiet-player-popup-content-compact");
 
     let copy_button = gtk::Button::new();
     let paste_button = gtk::Button::new();
@@ -3790,7 +3793,7 @@ fn install_lyrics_context_menu(
         button.set_hexpand(true);
         button.set_halign(gtk::Align::Fill);
         button.add_css_class("flat");
-        button.add_css_class("quiet-player-track-info-cover-menu-item");
+        button.add_css_class("quiet-player-popup-item");
         menu.append(button);
     }
     popover.set_child(Some(&menu));

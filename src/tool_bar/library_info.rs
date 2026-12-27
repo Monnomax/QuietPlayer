@@ -88,6 +88,8 @@ impl LibraryInfoPopover {
         crate::tooltips::set_tooltip_text(&button, Some("Відомості про фонотеку"));
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.add_css_class("quiet-player-popup-content");
+        content.add_css_class("quiet-player-popup-content-wide");
         content.add_css_class("quiet-player-library-info-content");
 
         let (artists_row, artists_value) = Self::create_row("Виконавців:");
@@ -98,7 +100,7 @@ impl LibraryInfoPopover {
         content.append(&tracks_row);
 
         let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-        separator.add_css_class("quiet-player-library-info-separator");
+        separator.add_css_class("quiet-player-popup-separator");
         content.append(&separator);
 
         let (size_row, size_value) = Self::create_row("Загальний розмір:");
@@ -107,6 +109,7 @@ impl LibraryInfoPopover {
         content.append(&duration_row);
 
         let popover = gtk::Popover::new();
+        popover.add_css_class("quiet-player-popup");
         popover.set_position(gtk::PositionType::Top);
         popover.set_has_arrow(true);
         popover.set_autohide(true);

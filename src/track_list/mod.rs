@@ -52,7 +52,7 @@ fn track_context_menu_button(label: &str) -> gtk::Button {
     button.set_child(Some(&label));
     button.set_has_frame(false);
     button.add_css_class("flat");
-    button.add_css_class("quiet-player-track-context-menu-item");
+    button.add_css_class("quiet-player-popup-item");
     button
 }
 
@@ -190,12 +190,14 @@ impl TrackList {
             // ListItem position is read at click time because GTK reuses rows.
             let item_weak = item.downgrade();
             let popover = gtk::Popover::new();
+            popover.add_css_class("quiet-player-popup");
             popover.set_has_arrow(false);
             popover.set_autohide(true);
             popover.set_position(gtk::PositionType::Bottom);
 
             let context_menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            context_menu.add_css_class("quiet-player-track-context-menu");
+            context_menu.add_css_class("quiet-player-popup-content");
+            context_menu.add_css_class("quiet-player-popup-content-compact");
             let add_to_queue_button = track_context_menu_button("Додати до черги");
             context_menu.append(&add_to_queue_button);
 

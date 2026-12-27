@@ -1173,9 +1173,12 @@ fn show_window(
     crate::tooltips::set_tooltip_text(&sidebar_template_menu_button, Some("Вибрати режим SideBar"));
 
     let template_popover = gtk::Popover::new();
+    template_popover.add_css_class("quiet-player-popup");
     template_popover.set_has_arrow(true);
     template_popover.set_autohide(true);
     let template_menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    template_menu_box.add_css_class("quiet-player-popup-content");
+    template_menu_box.add_css_class("quiet-player-popup-content-compact");
     template_menu_box.add_css_class("quiet-player-template-popover-box");
     template_popover.set_child(Some(&template_menu_box));
     sidebar_template_menu_button.set_popover(Some(&template_popover));

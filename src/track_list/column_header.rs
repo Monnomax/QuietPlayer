@@ -55,6 +55,8 @@ impl ColumnHeader {
         );
 
         let menu_content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        menu_content.add_css_class("quiet-player-popup-content");
+        menu_content.add_css_class("quiet-player-popup-content-compact");
         menu_content.add_css_class("quiet-player-column-header-menu");
 
         for group in GROUPS {
@@ -154,6 +156,7 @@ impl ColumnHeader {
         menu_scroll.set_child(Some(&menu_content));
 
         let popover = gtk::Popover::new();
+        popover.add_css_class("quiet-player-popup");
         popover.set_autohide(true);
         popover.set_has_arrow(true);
         popover.set_position(gtk::PositionType::Bottom);
