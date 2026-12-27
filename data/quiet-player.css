@@ -873,10 +873,6 @@ window.light.quiet-player-equalizer-window {
     min-height: 60px;
 }
 
-/*.quiet-player-search-entry {
-    min-width: 260px;
-}*/
-
 /* SideBar and bottom toolbar. */
 .quiet-player-side-bar {
     min-width: 300px;

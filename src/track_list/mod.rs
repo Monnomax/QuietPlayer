@@ -43,6 +43,19 @@ fn present_delete_errors(parent: Option<&gtk::Window>, errors: &[String]) {
     dialog.present();
 }
 
+fn track_context_menu_button(label: &str) -> gtk::Button {
+    let label = gtk::Label::new(Some(label));
+    label.set_xalign(0.0);
+    label.set_hexpand(true);
+
+    let button = gtk::Button::new();
+    button.set_child(Some(&label));
+    button.set_has_frame(false);
+    button.add_css_class("flat");
+    button.add_css_class("quiet-player-track-context-menu-item");
+    button
+}
+
 #[derive(Clone, Debug)]
 pub struct ViewState {
     pub search_query: String,
@@ -183,23 +196,14 @@ impl TrackList {
 
             let context_menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
             context_menu.add_css_class("quiet-player-track-context-menu");
-            let add_to_queue_button = gtk::Button::with_label("Додати до черги");
-            add_to_queue_button.set_has_frame(false);
-            add_to_queue_button.add_css_class("flat");
-            add_to_queue_button.add_css_class("quiet-player-track-context-menu-item");
+            let add_to_queue_button = track_context_menu_button("Додати до черги");
             context_menu.append(&add_to_queue_button);
 
-            let info_button = gtk::Button::with_label("Інформація");
-            info_button.set_has_frame(false);
-            info_button.add_css_class("flat");
-            info_button.add_css_class("quiet-player-track-context-menu-item");
+            let info_button = track_context_menu_button("Інформація");
             context_menu.append(&info_button);
 
-            let delete_button = gtk::Button::with_label("Видалити");
-            delete_button.set_has_frame(false);
-            delete_button.add_css_class("flat");
+            let delete_button = track_context_menu_button("Видалити");
             delete_button.add_css_class("destructive-action");
-            delete_button.add_css_class("quiet-player-track-context-menu-item");
             context_menu.append(&delete_button);
             popover.set_child(Some(&context_menu));
             popover.set_parent(&row);
