@@ -62,6 +62,7 @@ impl QueuePopover {
                 &popover_for_show,
                 &content_for_show,
                 &on_queue_refresh_for_show,
+                false,
             );
         });
 
@@ -87,6 +88,7 @@ impl QueuePopover {
             &self.popover,
             &self.content,
             &self.on_queue_refresh,
+            false,
         );
     }
 }
@@ -97,6 +99,7 @@ fn refresh_content(
     popover: &gtk::Popover,
     content: &gtk::Box,
     on_queue_refresh: &Rc<dyn Fn(Option<gtk::Widget>)>,
+    force_clear_search_focus: bool,
 ) {
     let button_was_visible = button.is_visible();
     let popover_was_open = popover.is_visible();
@@ -108,6 +111,13 @@ fn refresh_content(
     } else {
         None
     };
+    // Explicit queue actions count as clicks outside SearchEntry.
+    // Automatic refreshes preserve the previously focused widget.
+    let focus_for_refresh_callback = if force_clear_search_focus {
+        None
+    } else {
+        focus_before_refresh
+    };
     while let Some(child) = content.first_child() {
         content.remove(&child);
     }
@@ -116,8 +126,8 @@ fn refresh_content(
     if queued_tracks.is_empty() {
         button.set_visible(false);
         popover.popdown();
-        if button_was_visible || popover_was_open {
-            on_queue_refresh(focus_before_refresh);
+        if button_was_visible || popover_was_open || force_clear_search_focus {
+            on_queue_refresh(focus_for_refresh_callback);
         }
         return;
     }
@@ -173,11 +183,12 @@ fn refresh_content(
             &popover_for_clear,
             &content_for_clear,
             &on_queue_refresh_for_clear,
+            true,
         );
     });
     content.append(&clear_button);
-    if popover_was_open {
-        on_queue_refresh(focus_before_refresh);
+    if popover_was_open || force_clear_search_focus {
+        on_queue_refresh(focus_for_refresh_callback);
     }
 }
 
@@ -259,6 +270,7 @@ fn build_track_row(
             &popover_for_delete,
             &content_for_delete,
             &on_queue_refresh_for_delete,
+            true,
         );
     });
 

@@ -1291,7 +1291,10 @@ fn show_window(
     let on_queue_refresh: Rc<dyn Fn(Option<gtk::Widget>)> = Rc::new(move |focus_before_refresh| {
         let main_bar = main_bar_for_queue_hidden.clone();
         let window = window_for_queue_hidden.clone();
-        glib::idle_add_local_once(move || {
+        // GTK may restore the MainBar's previous focus after the popover's
+        // children have been rebuilt. Clear SearchEntry only after that
+        // focus transition has settled.
+        glib::timeout_add_local_once(Duration::from_millis(120), move || {
             if let Some(window) = window.upgrade() {
                 main_bar
                     .clear_search_focus_after_queue_refresh(&window, focus_before_refresh.as_ref());
