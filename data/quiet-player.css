@@ -42,7 +42,7 @@ window.light popover.background.quiet-player-popup > arrow {
 
 /* Shared content padding; variants adapt the density without duplicating styles. */
 .quiet-player-popup-content {
-    padding: 8px;
+    padding: 10px;
 }
 
 .quiet-player-popup-content-compact {
@@ -87,10 +87,10 @@ popover.background.quiet-player-popup checkbutton:disabled {
 
 /* Compact icon-only actions used at the end of popup rows. */
 popover.background.quiet-player-popup button.quiet-player-popup-icon-button {
-    min-width: 30px;
-    min-height: 30px;
+    min-width: 36px;
+    min-height: 36px;
     padding: 0;
-    border-radius: 7px;
+    border-radius: 10px;
     background-color: transparent;
     background-image: none;
     box-shadow: none;
