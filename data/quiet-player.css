@@ -59,22 +59,30 @@ popover.background.quiet-player-popup checkbutton {
     min-height: 34px;
     padding: 0 11px;
     border-radius: 10px;
+}
+
+/* Let the theme draw destructive-action states; keep ordinary popup items flat. */
+popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action),
+popover.background.quiet-player-popup checkbutton {
     background-image: none;
     box-shadow: none;
 }
 
 popover.background.quiet-player-popup button.flat.quiet-player-popup-item {
-    background-color: transparent;
     font-weight: 400;
 }
 
-window.dark popover.background.quiet-player-popup button.flat.quiet-player-popup-item:hover,
+popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action) {
+    background-color: transparent;
+}
+
+window.dark popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action):hover,
 window.dark popover.background.quiet-player-popup checkbutton:hover {
     background-color: rgba(255, 255, 255, 0.05);
     color: #e0e0e0;
 }
 
-window.light popover.background.quiet-player-popup button.flat.quiet-player-popup-item:hover,
+window.light popover.background.quiet-player-popup button.flat.quiet-player-popup-item:not(.destructive-action):hover,
 window.light popover.background.quiet-player-popup checkbutton:hover {
     background-color: rgba(0, 0, 0, 0.05);
     color: #252529;
@@ -505,6 +513,7 @@ label.quiet-player-alphabet-search-letter {
     padding: 0;
     font-size: 11px;
     font-weight: 600;
+    transition: color 200ms ease-in-out, font-size 200ms ease-in-out;
 }
 
 window.dark label.quiet-player-alphabet-search-letter {
@@ -518,15 +527,16 @@ window.light label.quiet-player-alphabet-search-letter {
 /* Hover and selected states affect only the glyph, never its cell background. */
 window.dark label.quiet-player-alphabet-search-letter-hovered,
 window.dark label.quiet-player-alphabet-search-letter-selected {
-    color: rgba(255, 102, 0, 0.5);
+    color: #78e9ab;
     font-size: 13px;
     font-weight: 900;
 }
 
 window.light label.quiet-player-alphabet-search-letter-hovered,
 window.light label.quiet-player-alphabet-search-letter-selected {
-    color: rgba(255, 102, 0, 0.5);
+    color: #78e9ab;
     font-size: 13px;
+    font-weight: 900;
 }
 
 /* ----------------------------- TrackList ---------------------------- */

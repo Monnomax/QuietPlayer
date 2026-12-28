@@ -1791,6 +1791,7 @@ fn install_multi_cover_context_menu(
     let open_button = gtk::Button::new();
     let paste_button = gtk::Button::new();
     let delete_button = gtk::Button::new();
+    delete_button.add_css_class("destructive-action");
     for (button, title) in [
         (&open_button, "Відкрити"),
         (&paste_button, "Вставити"),
@@ -2317,6 +2318,7 @@ fn install_cover_context_menu(
     let copy_button = gtk::Button::new();
     let paste_button = gtk::Button::new();
     let delete_button = gtk::Button::new();
+    delete_button.add_css_class("destructive-action");
     menu.set_hexpand(true);
     menu.set_halign(gtk::Align::Fill);
     menu.add_css_class("quiet-player-popup-content");
@@ -3780,6 +3782,7 @@ fn install_lyrics_context_menu(
     let copy_button = gtk::Button::new();
     let paste_button = gtk::Button::new();
     let delete_button = gtk::Button::new();
+    delete_button.add_css_class("destructive-action");
     for (button, title) in [
         (&copy_button, "Копіювати"),
         (&paste_button, "Вставити"),

@@ -209,6 +209,7 @@ impl TrackList {
             context_menu.append(&info_button);
 
             let delete_button = track_context_menu_button("Видалити");
+            delete_button.add_css_class("destructive-action");
             context_menu.append(&delete_button);
             popover.set_child(Some(&context_menu));
             popover.set_parent(&row);
