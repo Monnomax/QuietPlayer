@@ -670,20 +670,19 @@ window.light .quiet-player-track-row-even {
     background-color: #f5f5f6;
 }
 
-window.dark .quiet-player-track-row label {
+/* Style only the labels that are direct cells of the TrackList grid.
+ * The row's context popover is also parented to the row, so a broad
+ * descendant selector would incorrectly override its menu-item hover color. */
+window.dark .quiet-player-track-row-grid > label {
     color: #808080;
     margin-left: 12px;
     margin-right: 12px;
 }
 
-window.light .quiet-player-track-row label {
+window.light .quiet-player-track-row-grid > label {
     color: #252529;
-}
-
-/* The row label margins must not affect labels inside its context popover. */
-.quiet-player-track-row popover.background.quiet-player-popup button.flat.quiet-player-popup-item label {
-    margin-left: 0;
-    margin-right: 0;
+    margin-left: 12px;
+    margin-right: 12px;
 }
 
 window.dark .quiet-player-track-list > row:hover > .quiet-player-track-row {
