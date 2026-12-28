@@ -542,19 +542,20 @@ window.light .quiet-player-column-header-row {
 .quiet-player-column-header label {
     font-size: 11px;
     font-weight: 600;
+    margin-left: 12px;
 }
 
 /* Horizontal gap between columns. Keep header and track rows aligned. */
 .quiet-player-column-header,
 .quiet-player-track-row-grid {
-    border-spacing: 8px;
+    border-spacing: 0;
 }
 
 
 /* ColumnHeader positioning is controlled here. */
 
 .quiet-player-column-header-content {
-    border-spacing: 6px;
+    border-spacing: 0;
 }
 
 .quiet-player-column-header-label-slot {
@@ -577,19 +578,19 @@ window.light .quiet-player-column-header-row {
 }
 
 .quiet-player-column-sort-indicator {
-    border-spacing: 6px;
+    border-spacing: 0px;
     margin-top: 0px;
     margin-bottom: 0px;
     margin-left: 0px;
-    margin-right: 14px;
+    margin-right: 10px;
 }
 
 .quiet-player-column-sort-priority {
-    min-width: 16px;
+    min-width: 0px;
     margin-top: 0px;
     margin-bottom: 0px;
     margin-left: 0px;
-    margin-right: 0px;
+    margin-right: 8px;
 }
 
 .quiet-player-column-sort-icon {
@@ -611,7 +612,7 @@ window.light .quiet-player-column-header .quiet-player-column-sort-icon {
 }
 
 .quiet-player-column-resize-handle {
-    min-width: 9px;
+    min-width: 1px;
     background-color: transparent;
 }
 
@@ -646,7 +647,7 @@ window.light .quiet-player-column-resize-handle:hover {
 }
 
 .quiet-player-track-row-grid {
-    margin: 0 12px;
+    margin: 0;
 }
 
 .quiet-player-track-row {
@@ -671,6 +672,8 @@ window.light .quiet-player-track-row-even {
 
 window.dark .quiet-player-track-row label {
     color: #808080;
+    margin-left: 12px;
+    margin-right: 12px;
 }
 
 window.light .quiet-player-track-row label {
@@ -992,8 +995,8 @@ window.light.quiet-player-equalizer-window {
 }
 
 .quiet-player-column-header {
-    margin-left: 12px;
-    margin-right: 12px;
+    margin-left: 0;
+    margin-right: 0;
 }
 
 .quiet-player-column-header-menu {
@@ -1006,8 +1009,8 @@ window.light.quiet-player-equalizer-window {
 }
 
 .quiet-player-column-separator {
-    margin-left: 4px;
-    margin-right: 4px;
+    margin-left: 0px;
+    margin-right: 0px;
 }
 
 .quiet-player-column-header-dragging {
