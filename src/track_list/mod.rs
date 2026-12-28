@@ -46,11 +46,13 @@ fn present_delete_errors(parent: Option<&gtk::Window>, errors: &[String]) {
 fn track_context_menu_button(label: &str) -> gtk::Button {
     let label = gtk::Label::new(Some(label));
     label.set_xalign(0.0);
+    label.set_halign(gtk::Align::Fill);
     label.set_hexpand(true);
 
     let button = gtk::Button::new();
     button.set_child(Some(&label));
-    button.set_has_frame(false);
+    button.set_hexpand(true);
+    button.set_halign(gtk::Align::Fill);
     button.add_css_class("flat");
     button.add_css_class("quiet-player-popup-item");
     button
@@ -196,6 +198,8 @@ impl TrackList {
             popover.set_position(gtk::PositionType::Bottom);
 
             let context_menu = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            context_menu.set_hexpand(true);
+            context_menu.set_halign(gtk::Align::Fill);
             context_menu.add_css_class("quiet-player-popup-content");
             context_menu.add_css_class("quiet-player-popup-content-compact");
             let add_to_queue_button = track_context_menu_button("Додати до черги");
