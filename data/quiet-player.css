@@ -847,58 +847,14 @@ window.light .quiet-player-equalizer {
     font-weight: 600;
 }
 
-window.dark .quiet-player-equalizer-frequency,
-window.dark .quiet-player-equalizer-range-hint {
+window.dark .quiet-player-equalizer-frequency {
     color: #a0a0a0;
 }
 
-window.light .quiet-player-equalizer-frequency,
-window.light .quiet-player-equalizer-range-hint {
+window.light .quiet-player-equalizer-frequency {
     color: #606068;
 }
 
-.quiet-player-equalizer-scale {
-    min-width: 38px;
-    min-height: 190px;
-    padding: 0;
-}
-
-.quiet-player-equalizer-scale trough {
-    min-width: 8px;
-    border-radius: 8px;
-}
-
-window.dark .quiet-player-equalizer-scale trough {
-    background-color: #38383d;
-}
-
-window.light .quiet-player-equalizer-scale trough {
-    background-color: #c8c8c8;
-}
-
-.quiet-player-equalizer-scale highlight {
-    background-color: #808080;
-}
-
-.quiet-player-equalizer-scale slider {
-    min-width: 16px;
-    min-height: 16px;
-    border-radius: 50%;
-}
-
-window.dark .quiet-player-equalizer-scale slider {
-    background-color: #d7d0e8;
-    border: 1px solid #8b73c5;
-}
-
-window.light .quiet-player-equalizer-scale slider {
-    background-color: #ffffff;
-    border: 1px solid #7960b6;
-}
-
-.quiet-player-equalizer-range-hint {
-    font-size: 10px;
-}
 
 .quiet-player-equalizer-preset-dropdown {
     min-width: 200px;

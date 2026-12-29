@@ -631,10 +631,10 @@ pub(crate) fn build_settings_page(
         preamp_scale.set_draw_value(false);
         preamp_scale.set_digits(1);
         preamp_scale.set_increments(0.5, 0.5);
+        preamp_scale.set_size_request(-1, 180);
         preamp_scale.set_vexpand(true);
         preamp_scale.set_valign(gtk::Align::Fill);
         preamp_scale.set_value(f64::from(preset.preamp_db));
-        preamp_scale.add_css_class("quiet-player-equalizer-scale");
         preamp_value_label.set_text(&format!("{:+.1}", preamp_scale.value()));
 
         let preamp_label_for_change = preamp_value_label.clone();
@@ -673,10 +673,10 @@ pub(crate) fn build_settings_page(
             scale.set_draw_value(false);
             scale.set_digits(1);
             scale.set_increments(0.5, 0.5);
+            scale.set_size_request(-1, 180);
             scale.set_vexpand(true);
             scale.set_valign(gtk::Align::Fill);
             scale.set_value(f64::from(preset.gains_db[index].clamp(-12.0, 12.0)));
-            scale.add_css_class("quiet-player-equalizer-scale");
             value_label.set_text(&format!("{:+.1}", scale.value()));
 
             let frequency_label = gtk::Label::new(Some(&format_frequency(frequency)));
@@ -753,7 +753,7 @@ impl EqualizerWindow {
         window.add_css_class("quiet-player-equalizer-window");
         window.set_title(Some("Еквалайзер"));
         window.set_modal(false);
-        window.set_default_size(600, 400);
+        window.set_default_size(600, -1);
         window.set_resizable(false);
 
         let style_manager = adw::StyleManager::default();
@@ -778,10 +778,7 @@ impl EqualizerWindow {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("quiet-player-equalizer");
 
-        let header = gtk::CenterBox::new();
-        header.set_hexpand(true);
-
-        // quiet-player-equalizer-presets-dropdown
+        // Preset selector lives in the BottomBar.
         let preset_items = presets.presets();
         let preset_ids: Vec<String> = preset_items
             .iter()
@@ -793,6 +790,8 @@ impl EqualizerWindow {
         let preset_dropdown = gtk::DropDown::from_strings(&preset_label_refs);
         preset_dropdown.add_css_class("quiet-player-equalizer-preset-dropdown");
         preset_dropdown.set_tooltip_text(Some("Завантажити пресет еквалайзера"));
+        preset_dropdown.set_margin_top(6);
+        preset_dropdown.set_margin_bottom(2);
         let initial_preset =
             preset_items
                 .iter()
@@ -804,15 +803,20 @@ impl EqualizerWindow {
                 .map(|index| index as u32 + 1)
                 .unwrap_or(0);
         preset_dropdown.set_selected(initial_preset);
-        header.set_center_widget(Some(&preset_dropdown));
+
         let applying_preset = Rc::new(Cell::new(false));
         let value_labels: Rc<RefCell<Vec<gtk::Label>>> =
             Rc::new(RefCell::new(Vec::with_capacity(10)));
 
+        // TopBar: enabled switch on the left, page tabs in the centre, reset on the right.
+        let top_bar = gtk::CenterBox::new();
+        top_bar.add_css_class("quiet-player-equalizer-top-bar");
+        top_bar.set_hexpand(true);
+
         let enabled_switch = gtk::Switch::new();
         enabled_switch.set_valign(gtk::Align::Center);
         enabled_switch.set_active(enabled);
-        header.set_start_widget(Some(&enabled_switch));
+        top_bar.set_start_widget(Some(&enabled_switch));
         enabled_switch.connect_active_notify(move |switch| {
             on_enabled_changed(switch.is_active());
         });
@@ -822,16 +826,46 @@ impl EqualizerWindow {
         reset_button.set_valign(gtk::Align::Center);
         reset_button.add_css_class("flat");
         reset_button.add_css_class("quiet-player-equalizer-reset");
-        header.set_end_widget(Some(&reset_button));
-        root.append(&header);
+        top_bar.set_end_widget(Some(&reset_button));
 
-        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-        root.append(&separator);
+        let equalizer_tab = gtk::ToggleButton::with_label("Еквалайзер");
+        equalizer_tab.add_css_class("flat");
+        equalizer_tab.set_margin_top(2);
+        equalizer_tab.set_margin_bottom(6);
+        let effects_tab = gtk::ToggleButton::with_label("Ефекти");
+        effects_tab.add_css_class("flat");
+        effects_tab.set_margin_top(2);
+        effects_tab.set_margin_bottom(6);
+        effects_tab.set_group(Some(&equalizer_tab));
+        equalizer_tab.set_active(true);
+
+        let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        tabs.add_css_class("linked");
+        tabs.set_halign(gtk::Align::Center);
+        tabs.append(&equalizer_tab);
+        tabs.append(&effects_tab);
+        top_bar.set_center_widget(Some(&tabs));
+        root.append(&top_bar);
+
+        let top_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        root.append(&top_separator);
+
+        // CenterBar: a stack keeps the EQ controls and the Effects page separate.
+        let center_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        center_bar.add_css_class("quiet-player-equalizer-center-bar");
+        center_bar.set_hexpand(true);
+
+        let center_stack = gtk::Stack::new();
+        center_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        center_stack.set_transition_duration(140);
+        center_stack.set_hexpand(true);
+
+        let equalizer_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        equalizer_page.set_hexpand(true);
 
         let bands = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         bands.add_css_class("quiet-player-equalizer-bands");
         bands.set_hexpand(true);
-        bands.set_vexpand(true);
         bands.set_homogeneous(true);
 
         let scales: Rc<RefCell<Vec<gtk::Scale>>> = Rc::new(RefCell::new(Vec::with_capacity(10)));
@@ -840,7 +874,6 @@ impl EqualizerWindow {
         preamp_column.add_css_class("quiet-player-equalizer-column");
         preamp_column.add_css_class("quiet-player-equalizer-preamp-column");
         preamp_column.set_hexpand(true);
-        preamp_column.set_vexpand(true);
         preamp_column.set_halign(gtk::Align::Center);
 
         let preamp_value_label = gtk::Label::new(None);
@@ -852,10 +885,9 @@ impl EqualizerWindow {
         preamp_scale.set_draw_value(false);
         preamp_scale.set_digits(1);
         preamp_scale.set_increments(0.5, 0.5);
-        preamp_scale.set_vexpand(true);
+        preamp_scale.set_size_request(-1, 180);
         preamp_scale.set_valign(gtk::Align::Fill);
         preamp_scale.set_value(f64::from(preamp_db.clamp(-12.0, 12.0)));
-        preamp_scale.add_css_class("quiet-player-equalizer-scale");
         preamp_value_label.set_text(&format!("{:+.1}", preamp_scale.value()));
 
         let preamp_value_label_for_change = preamp_value_label.clone();
@@ -884,7 +916,6 @@ impl EqualizerWindow {
             let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
             column.add_css_class("quiet-player-equalizer-column");
             column.set_hexpand(true);
-            column.set_vexpand(true);
             column.set_halign(gtk::Align::Center);
 
             let value_label = gtk::Label::new(None);
@@ -896,10 +927,9 @@ impl EqualizerWindow {
             scale.set_draw_value(false);
             scale.set_digits(1);
             scale.set_increments(0.5, 0.5);
-            scale.set_vexpand(true);
+            scale.set_size_request(-1, 180);
             scale.set_valign(gtk::Align::Fill);
             scale.set_value(f64::from(gains_db[index].clamp(-12.0, 12.0)));
-            scale.add_css_class("quiet-player-equalizer-scale");
             value_label.set_text(&format!("{:+.1}", scale.value()));
 
             value_labels.borrow_mut().push(value_label.clone());
@@ -938,7 +968,44 @@ impl EqualizerWindow {
             column.append(&frequency_label);
             bands.append(&column);
         }
-        root.append(&bands);
+        equalizer_page.append(&bands);
+        center_stack.add_named(&equalizer_page, Some("equalizer"));
+
+        let effects_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        effects_page.set_size_request(-1, 220);
+        effects_page.set_hexpand(true);
+        let effects_placeholder = gtk::Label::new(Some("Поки що немає ефектів."));
+        effects_placeholder.set_halign(gtk::Align::Center);
+        effects_placeholder.set_valign(gtk::Align::Center);
+        effects_placeholder.set_vexpand(true);
+        effects_page.append(&effects_placeholder);
+        center_stack.add_named(&effects_page, Some("effects"));
+        center_bar.append(&center_stack);
+        root.append(&center_bar);
+
+        let stack_for_equalizer_tab = center_stack.clone();
+        equalizer_tab.connect_toggled(move |button| {
+            if button.is_active() {
+                stack_for_equalizer_tab.set_visible_child_name("equalizer");
+            }
+        });
+        let stack_for_effects_tab = center_stack.clone();
+        effects_tab.connect_toggled(move |button| {
+            if button.is_active() {
+                stack_for_effects_tab.set_visible_child_name("effects");
+            }
+        });
+        center_stack.set_visible_child_name("equalizer");
+
+        let bottom_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        root.append(&bottom_separator);
+
+        // BottomBar: keep the preset DropDown exactly centred.
+        let bottom_bar = gtk::CenterBox::new();
+        bottom_bar.add_css_class("quiet-player-equalizer-bottom-bar");
+        bottom_bar.set_hexpand(true);
+        bottom_bar.set_center_widget(Some(&preset_dropdown));
+        root.append(&bottom_bar);
 
         let presets_for_selection = presets.clone();
         let scales_for_selection = Rc::clone(&scales);
