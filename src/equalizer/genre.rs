@@ -7,6 +7,7 @@ use super::EqPresetStore;
 /// Common audio-tag genres that can be assigned to any installed EQ preset.
 pub(crate) const GENRE_CHOICES: &[(&str, &str)] = &[
     ("Acoustic", "acoustic"),
+    ("Blues", "blues"),
     ("Classical", "classical"),
     ("Dance", "dance"),
     ("Electronic", "electronic"),
