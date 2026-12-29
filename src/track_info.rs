@@ -157,6 +157,7 @@ pub fn present_multiple_details(
     top_bar.set_hexpand(true);
     top_bar.add_css_class("quiet-player-track-info-top-bar");
     top_bar.add_css_class("quiet-player-window-tab-bar");
+    top_bar.add_css_class("quiet-player-track-info-tabs");
 
     let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content_bar.set_hexpand(true);
@@ -325,6 +326,7 @@ pub fn present(
     top_bar.set_hexpand(true);
     top_bar.add_css_class("quiet-player-track-info-top-bar");
     top_bar.add_css_class("quiet-player-window-tab-bar");
+    top_bar.add_css_class("quiet-player-track-info-tabs");
 
     // ContentBar: the stack expands to consume all space between the bars.
     let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);

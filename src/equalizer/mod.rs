@@ -828,12 +828,15 @@ impl EqualizerWindow {
         reset_button.add_css_class("quiet-player-equalizer-reset");
         top_bar.set_end_widget(Some(&reset_button));
 
-        // Match TrackInfo's tab-bar spacing and use its shared StackSwitcher style.
+        // Keep TopBar and its separator together: the root Box's 14 px
+        // spacing belongs after this section, not between the tabs and separator.
         top_bar.add_css_class("quiet-player-window-tab-bar");
-        root.append(&top_bar);
+        let top_section = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        top_section.append(&top_bar);
 
         let top_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-        root.append(&top_separator);
+        top_section.append(&top_separator);
+        root.append(&top_section);
 
         // CenterBar: a stack keeps the EQ controls and the Effects page separate.
         let center_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -973,9 +976,10 @@ impl EqualizerWindow {
         switcher.set_stack(Some(&center_stack));
         switcher.add_css_class("quiet-player-window-tab-switcher");
         switcher.set_halign(gtk::Align::Center);
-        // Preserve the original tab margins: they contribute to TopBar's natural height.
-        switcher.set_margin_top(2);
-        switcher.set_margin_bottom(6);
+        // Keep the tab buttons at their natural height inside the 74 px TopBar.
+        switcher.set_valign(gtk::Align::Center);
+        // Keep the tab bar geometry predictable without adding outer margins.
+        top_bar.set_size_request(-1, 74);
         top_bar.set_center_widget(Some(&switcher));
         center_stack.set_visible_child_name("equalizer");
 

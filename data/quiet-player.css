@@ -985,7 +985,8 @@ window.light.quiet-player-equalizer-window {
 /* Equalizer layout: spacing and fixed control geometry are style values. */
 .quiet-player-equalizer {
     border-spacing: 14px;
-    margin: 18px 20px;
+    /* TopBar supplies its own 20 px tab breathing room. */
+    margin: 0 20px 18px 20px;
 }
 
 .quiet-player-equalizer-bands {
@@ -1163,7 +1164,12 @@ window.light.quiet-player-track-info-window .quiet-player-track-info-artwork {
 .quiet-player-window-tab-bar {
     min-height: 0px;
     padding: 0;
-    margin: 0px;
+    margin: 0;
+}
+
+/* TrackInfo keeps its original 20 px breathing room around the tab bar. */
+.quiet-player-window-tab-bar.quiet-player-track-info-tabs {
+    margin: 20px;
 }
 
 
