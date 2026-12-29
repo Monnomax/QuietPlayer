@@ -974,8 +974,8 @@ impl EqualizerWindow {
         switcher.add_css_class("quiet-player-window-tab-switcher");
         switcher.set_halign(gtk::Align::Center);
         // Preserve the original tab margins: they contribute to TopBar's natural height.
-        switcher.set_margin_top(0);
-        switcher.set_margin_bottom(0);
+        switcher.set_margin_top(2);
+        switcher.set_margin_bottom(6);
         top_bar.set_center_widget(Some(&switcher));
         center_stack.set_visible_child_name("equalizer");
 
