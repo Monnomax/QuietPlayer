@@ -19,6 +19,7 @@ pub(crate) struct EqPreset {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) gains_db: [f32; 10],
+    pub(crate) preamp_db: f32,
 }
 
 #[derive(Clone)]
@@ -74,6 +75,7 @@ impl EqPresetStore {
                 eprintln!("Quiet Player: пресет '{id}.json' пропущено: не знайдено 10 значень смуг еквалайзера");
                 continue;
             };
+            let preamp_db = extract_preset_preamp(&value);
             let name = ["name", "title", "preset", "label"]
                 .iter()
                 .find_map(|key| value.get(*key).and_then(serde_json::Value::as_str))
@@ -81,7 +83,12 @@ impl EqPresetStore {
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| id.clone());
-            presets.push(EqPreset { id, name, gains_db });
+            presets.push(EqPreset {
+                id,
+                name,
+                gains_db,
+                preamp_db,
+            });
         }
 
         if presets.is_empty() {
@@ -114,7 +121,7 @@ impl EqPresetStore {
             .cloned()
     }
 
-    pub(crate) fn matching_id(&self, gains_db: [f32; 10]) -> Option<String> {
+    pub(crate) fn matching_id(&self, gains_db: [f32; 10], preamp_db: f32) -> Option<String> {
         self.presets
             .borrow()
             .iter()
@@ -124,11 +131,17 @@ impl EqPresetStore {
                     .iter()
                     .zip(gains_db.iter())
                     .all(|(preset_gain, current_gain)| (*preset_gain - *current_gain).abs() <= 0.26)
+                    && (preset.preamp_db - preamp_db).abs() <= 0.26
             })
             .map(|preset| preset.id.clone())
     }
 
-    pub(crate) fn save_gains(&self, id: &str, gains_db: [f32; 10]) -> Result<(), String> {
+    pub(crate) fn save_preset_values(
+        &self,
+        id: &str,
+        gains_db: [f32; 10],
+        preamp_db: f32,
+    ) -> Result<(), String> {
         if !is_valid_preset_id(id) || !self.presets.borrow().iter().any(|preset| preset.id == id) {
             return Err(format!("Невідомий ідентифікатор пресета: {id}"));
         }
@@ -158,6 +171,12 @@ impl EqPresetStore {
                 0.0
             }
         });
+        let sanitized_preamp = if preamp_db.is_finite() {
+            preamp_db.clamp(-12.0, 12.0)
+        } else {
+            0.0
+        };
+        object.insert("preamp_db".to_owned(), serde_json::json!(sanitized_preamp));
         object.insert(
             "gains_db".to_owned(),
             serde_json::Value::Array(
@@ -201,6 +220,7 @@ impl EqPresetStore {
             .find(|preset| preset.id == id)
         {
             preset.gains_db = sanitized;
+            preset.preamp_db = sanitized_preamp;
         }
         Ok(())
     }
@@ -277,6 +297,14 @@ fn json_number(value: &serde_json::Value) -> Option<f32> {
                 .and_then(|number| number.trim().parse::<f32>().ok())
         })
         .filter(|number| number.is_finite())
+}
+
+fn extract_preset_preamp(value: &serde_json::Value) -> f32 {
+    value
+        .get("preamp_db")
+        .and_then(json_number)
+        .unwrap_or(0.0)
+        .clamp(-12.0, 12.0)
 }
 
 fn parse_frequency(value: &serde_json::Value) -> Option<f32> {
@@ -372,7 +400,7 @@ fn gains_from_frequency_entries(entries: &[serde_json::Value]) -> Option<[f32; 1
 
 #[cfg(test)]
 mod preset_tests {
-    use super::extract_preset_gains;
+    use super::{extract_preset_gains, extract_preset_preamp};
 
     #[test]
     fn parses_ten_band_array() {
@@ -409,6 +437,31 @@ mod preset_tests {
     }
 
     #[test]
+    fn reads_preamp_from_preset_and_defaults_missing_values_to_zero() {
+        assert_eq!(
+            extract_preset_preamp(&serde_json::json!({"preamp_db": -5.0})),
+            -5.0
+        );
+        assert_eq!(extract_preset_preamp(&serde_json::json!({})), 0.0);
+        assert_eq!(
+            extract_preset_preamp(&serde_json::json!({"preamp_db": "invalid"})),
+            0.0
+        );
+    }
+
+    #[test]
+    fn clamps_preset_preamp_to_supported_range() {
+        assert_eq!(
+            extract_preset_preamp(&serde_json::json!({"preamp_db": -30.0})),
+            -12.0
+        );
+        assert_eq!(
+            extract_preset_preamp(&serde_json::json!({"preamp_db": 30.0})),
+            12.0
+        );
+    }
+
+    #[test]
     fn clamps_values_to_supported_range() {
         let value = serde_json::json!({"gains": [-30, -10, -8, -6, -4, 0, 4, 6, 8, 30]});
         let gains = extract_preset_gains(&value).expect("gain array should parse");
@@ -422,7 +475,7 @@ mod preset_tests {
 pub(crate) fn build_settings_page(
     presets: EqPresetStore,
     genre_settings: Rc<RefCell<EqGenreSettings>>,
-    on_preset_edited: Rc<dyn Fn(String, [f32; 10])>,
+    on_preset_edited: Rc<dyn Fn(String, [f32; 10], f32)>,
 ) -> PreferencesPage {
     let page = PreferencesPage::new();
     page.set_title("Еквалайзер");
@@ -529,7 +582,79 @@ pub(crate) fn build_settings_page(
 
         let scales: Rc<RefCell<Vec<gtk::Scale>>> = Rc::new(RefCell::new(Vec::with_capacity(10)));
         let latest_gains = Rc::new(RefCell::new(preset.gains_db));
+        let latest_preamp = Rc::new(Cell::new(preset.preamp_db));
         let save_pending = Rc::new(Cell::new(false));
+
+        let pending_for_save = Rc::clone(&save_pending);
+        let gains_for_save = Rc::clone(&latest_gains);
+        let preamp_for_save = Rc::clone(&latest_preamp);
+        let store_for_save = presets.clone();
+        let preset_id_for_save = preset.id.clone();
+        let edited_for_save = Rc::clone(&on_preset_edited);
+        let schedule_save: Rc<dyn Fn()> = Rc::new(move || {
+            if !pending_for_save.replace(true) {
+                let pending = Rc::clone(&pending_for_save);
+                let gains = Rc::clone(&gains_for_save);
+                let preamp = Rc::clone(&preamp_for_save);
+                let store = store_for_save.clone();
+                let id = preset_id_for_save.clone();
+                let edited = Rc::clone(&edited_for_save);
+                glib::timeout_add_local(Duration::from_millis(300), move || {
+                    pending.set(false);
+                    let gains_db = *gains.borrow();
+                    let preamp_db = preamp.get();
+                    match store.save_preset_values(&id, gains_db, preamp_db) {
+                        Ok(()) => edited(id.clone(), gains_db, preamp_db),
+                        Err(error) => {
+                            eprintln!("Quiet Player: не вдалося зберегти пресет '{id}': {error}")
+                        }
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
+        });
+
+        let preamp_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        preamp_column.add_css_class("quiet-player-equalizer-column");
+        preamp_column.add_css_class("quiet-player-equalizer-preset-column");
+        preamp_column.add_css_class("quiet-player-equalizer-preamp-column");
+        preamp_column.set_hexpand(true);
+        preamp_column.set_vexpand(true);
+        preamp_column.set_halign(gtk::Align::Center);
+
+        let preamp_value_label = gtk::Label::new(None);
+        preamp_value_label.set_width_chars(5);
+        preamp_value_label.add_css_class("quiet-player-equalizer-value");
+
+        let preamp_scale = gtk::Scale::with_range(gtk::Orientation::Vertical, -12.0, 12.0, 0.5);
+        preamp_scale.set_inverted(true);
+        preamp_scale.set_draw_value(false);
+        preamp_scale.set_digits(1);
+        preamp_scale.set_increments(0.5, 0.5);
+        preamp_scale.set_vexpand(true);
+        preamp_scale.set_valign(gtk::Align::Fill);
+        preamp_scale.set_value(f64::from(preset.preamp_db));
+        preamp_scale.add_css_class("quiet-player-equalizer-scale");
+        preamp_value_label.set_text(&format!("{:+.1}", preamp_scale.value()));
+
+        let preamp_label_for_change = preamp_value_label.clone();
+        let latest_preamp_for_change = Rc::clone(&latest_preamp);
+        let schedule_preamp_save = Rc::clone(&schedule_save);
+        preamp_scale.connect_value_changed(move |scale| {
+            let value = scale.value() as f32;
+            preamp_label_for_change.set_text(&format!("{value:+.1}"));
+            latest_preamp_for_change.set(value);
+            schedule_preamp_save();
+        });
+
+        let preamp_name_label = gtk::Label::new(Some("Preamp"));
+        preamp_name_label.add_css_class("quiet-player-equalizer-frequency");
+        crate::tooltips::set_tooltip_text(&preamp_name_label, Some("Попереднє підсилення"));
+
+        preamp_column.append(&preamp_value_label);
+        preamp_column.append(&preamp_scale);
+        preamp_column.append(&preamp_name_label);
+        bands.append(&preamp_column);
 
         for (index, frequency) in BAND_FREQUENCIES.iter().copied().enumerate() {
             let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -564,10 +689,7 @@ pub(crate) fn build_settings_page(
             let value_label_for_change = value_label.clone();
             let scales_for_change = Rc::clone(&scales);
             let latest_for_change = Rc::clone(&latest_gains);
-            let pending_for_change = Rc::clone(&save_pending);
-            let store_for_change = presets.clone();
-            let preset_id = preset.id.clone();
-            let edited_for_change = Rc::clone(&on_preset_edited);
+            let schedule_for_change = Rc::clone(&schedule_save);
             scale.connect_value_changed(move |scale| {
                 value_label_for_change.set_text(&format!("{:+.1}", scale.value()));
                 let gains = {
@@ -580,25 +702,7 @@ pub(crate) fn build_settings_page(
                     })
                 };
                 *latest_for_change.borrow_mut() = gains;
-
-                if !pending_for_change.replace(true) {
-                    let pending = Rc::clone(&pending_for_change);
-                    let latest = Rc::clone(&latest_for_change);
-                    let store = store_for_change.clone();
-                    let id = preset_id.clone();
-                    let edited = Rc::clone(&edited_for_change);
-                    glib::timeout_add_local(Duration::from_millis(300), move || {
-                        pending.set(false);
-                        let gains = *latest.borrow();
-                        match store.save_gains(&id, gains) {
-                            Ok(()) => edited(id.clone(), gains),
-                            Err(error) => eprintln!(
-                                "Quiet Player: не вдалося зберегти пресет '{id}': {error}"
-                            ),
-                        }
-                        glib::ControlFlow::Break
-                    });
-                }
+                schedule_for_change();
             });
 
             scales.borrow_mut().push(scale.clone());
@@ -623,6 +727,8 @@ pub struct EqualizerWindow {
     scales: Rc<RefCell<Vec<gtk::Scale>>>,
     value_labels: Rc<RefCell<Vec<gtk::Label>>>,
     applying_preset: Rc<Cell<bool>>,
+    preamp_scale: gtk::Scale,
+    preamp_value_label: gtk::Label,
     preset_dropdown: gtk::DropDown,
     preset_ids: Vec<String>,
     enabled_switch: gtk::Switch,
@@ -693,7 +799,7 @@ impl EqualizerWindow {
                 .position(|preset| {
                     preset.gains_db.iter().zip(gains_db.iter()).all(
                         |(preset_gain, current_gain)| (*preset_gain - *current_gain).abs() <= 0.26,
-                    )
+                    ) && (preset.preamp_db - preamp_db).abs() <= 0.26
                 })
                 .map(|index| index as u32 + 1)
                 .unwrap_or(0);
@@ -753,11 +859,16 @@ impl EqualizerWindow {
         preamp_value_label.set_text(&format!("{:+.1}", preamp_scale.value()));
 
         let preamp_value_label_for_change = preamp_value_label.clone();
+        let applying_for_preamp_change = Rc::clone(&applying_preset);
+        let dropdown_for_preamp_change = preset_dropdown.clone();
         let on_preamp_changed_for_scale = Rc::clone(&on_preamp_changed);
         preamp_scale.connect_value_changed(move |scale| {
             let value = scale.value() as f32;
             preamp_value_label_for_change.set_text(&format!("{value:+.1}"));
-            on_preamp_changed_for_scale(value);
+            if !applying_for_preamp_change.get() {
+                dropdown_for_preamp_change.set_selected(0);
+                on_preamp_changed_for_scale(value);
+            }
         });
 
         let preamp_name_label = gtk::Label::new(Some("Preamp"));
@@ -835,6 +946,9 @@ impl EqualizerWindow {
         let applying_for_selection = Rc::clone(&applying_preset);
         let switch_for_selection = enabled_switch.clone();
         let gains_callback_for_selection = Rc::clone(&on_gains_changed);
+        let preamp_scale_for_selection = preamp_scale.clone();
+        let preamp_label_for_selection = preamp_value_label.clone();
+        let preamp_callback_for_selection = Rc::clone(&on_preamp_changed);
         let preset_selected_callback = Rc::clone(&on_preset_selected);
         preset_dropdown.connect_selected_notify(move |dropdown| {
             if applying_for_selection.get() {
@@ -861,8 +975,11 @@ impl EqualizerWindow {
                     label.set_text(&format!("{gain:+.1}"));
                 }
             }
+            preamp_scale_for_selection.set_value(f64::from(preset.preamp_db));
+            preamp_label_for_selection.set_text(&format!("{:+.1}", preset.preamp_db));
             applying_for_selection.set(false);
             gains_callback_for_selection(preset.gains_db);
+            preamp_callback_for_selection(preset.preamp_db);
             switch_for_selection.set_active(true);
         });
 
@@ -889,6 +1006,8 @@ impl EqualizerWindow {
             scales,
             value_labels,
             applying_preset,
+            preamp_scale,
+            preamp_value_label,
             preset_dropdown,
             preset_ids,
             enabled_switch,
@@ -910,8 +1029,16 @@ impl EqualizerWindow {
         self.applying_preset.set(false);
     }
 
+    pub fn set_preamp_db(&self, preamp_db: f32) {
+        self.applying_preset.set(true);
+        let value = preamp_db.clamp(-12.0, 12.0);
+        self.preamp_scale.set_value(f64::from(value));
+        self.preamp_value_label.set_text(&format!("{value:+.1}"));
+        self.applying_preset.set(false);
+    }
+
     /// Update both the live curve and the Toolbar preset selector.
-    pub(crate) fn apply_preset(&self, preset_id: &str, gains_db: [f32; 10]) {
+    pub(crate) fn apply_preset(&self, preset_id: &str, gains_db: [f32; 10], preamp_db: f32) {
         self.applying_preset.set(true);
         let scales = self.scales.borrow().clone();
         let labels = self.value_labels.borrow().clone();
@@ -923,6 +1050,9 @@ impl EqualizerWindow {
                 label.set_text(&format!("{gain:+.1}"));
             }
         }
+        let preamp = preamp_db.clamp(-12.0, 12.0);
+        self.preamp_scale.set_value(f64::from(preamp));
+        self.preamp_value_label.set_text(&format!("{preamp:+.1}"));
         if let Some(index) = self
             .preset_ids
             .iter()

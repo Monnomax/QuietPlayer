@@ -26,7 +26,7 @@ impl SettingsWindow {
         app: &Application,
         eq_presets: EqPresetStore,
         eq_genre_settings: Rc<RefCell<EqGenreSettings>>,
-        on_preset_edited: Rc<dyn Fn(String, [f32; 10])>,
+        on_preset_edited: Rc<dyn Fn(String, [f32; 10], f32)>,
         auto_column_width_enabled: bool,
         on_auto_column_width_changed: Rc<dyn Fn(bool)>,
         ignore_articles_in_artist_sorting: bool,

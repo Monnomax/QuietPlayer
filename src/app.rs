@@ -357,9 +357,11 @@ fn show_window(
     let eq_preset_store = EqPresetStore::load();
     let eq_genre_settings = Rc::new(RefCell::new(EqGenreSettings::load(&eq_preset_store)));
     let initial_gains_for_preset_match = app_state.borrow().equalizer_gains_db;
-    let active_eq_preset = Rc::new(RefCell::new(
-        eq_preset_store.matching_id(initial_gains_for_preset_match),
-    ));
+    let initial_preamp_for_preset_match = app_state.borrow().equalizer_preamp_db;
+    let active_eq_preset = Rc::new(RefCell::new(eq_preset_store.matching_id(
+        initial_gains_for_preset_match,
+        initial_preamp_for_preset_match,
+    )));
     let equalizer_window_slot: Rc<RefCell<Option<EqualizerWindow>>> = Rc::new(RefCell::new(None));
 
     let presets_for_genre = eq_preset_store.clone();
@@ -382,18 +384,20 @@ fn show_window(
 
         controller_for_genre.set_equalizer_enabled(true);
         controller_for_genre.set_equalizer_gains_db(preset.gains_db);
+        controller_for_genre.set_equalizer_preamp_db(preset.preamp_db);
         *active_preset_for_genre.borrow_mut() = Some(preset_id.clone());
         let save_result = {
             let mut state = app_state_for_genre.borrow_mut();
             state.equalizer_enabled = true;
             state.equalizer_gains_db = preset.gains_db;
+            state.equalizer_preamp_db = preset.preamp_db;
             state.save()
         };
         if let Err(error) = save_result {
             eprintln!("Quiet Player: не вдалося зберегти автоматично вибраний пресет: {error}");
         }
         if let Some(equalizer_window) = equalizer_window_for_genre.borrow().as_ref() {
-            equalizer_window.apply_preset(&preset_id, preset.gains_db);
+            equalizer_window.apply_preset(&preset_id, preset.gains_db, preset.preamp_db);
         }
     });
     *track_genre_callback_slot.borrow_mut() = Some(on_track_genre_changed);
@@ -1110,15 +1114,19 @@ fn show_window(
 
     let active_preset_for_edit = Rc::clone(&active_eq_preset);
     let gains_callback_for_edit = Rc::clone(&on_equalizer_gains_changed);
+    let preamp_callback_for_edit = Rc::clone(&on_equalizer_preamp_changed);
     let equalizer_window_for_edit = Rc::clone(&equalizer_window_slot);
-    let on_preset_edited: Rc<dyn Fn(String, [f32; 10])> = Rc::new(move |preset_id, gains_db| {
-        if active_preset_for_edit.borrow().as_deref() == Some(preset_id.as_str()) {
-            gains_callback_for_edit(gains_db);
-            if let Some(equalizer_window) = equalizer_window_for_edit.borrow().as_ref() {
-                equalizer_window.set_gains_db(gains_db);
+    let on_preset_edited: Rc<dyn Fn(String, [f32; 10], f32)> =
+        Rc::new(move |preset_id, gains_db, preamp_db| {
+            if active_preset_for_edit.borrow().as_deref() == Some(preset_id.as_str()) {
+                gains_callback_for_edit(gains_db);
+                preamp_callback_for_edit(preamp_db);
+                if let Some(equalizer_window) = equalizer_window_for_edit.borrow().as_ref() {
+                    equalizer_window.set_gains_db(gains_db);
+                    equalizer_window.set_preamp_db(preamp_db);
+                }
             }
-        }
-    });
+        });
 
     let settings_window = SettingsWindow::new(
         app,
