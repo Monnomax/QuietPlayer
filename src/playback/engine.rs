@@ -249,12 +249,12 @@ impl PlaybackController {
         state.repeat_mode = repeat_mode;
     }
 
-    /// Restore the persisted ten-band EQ curve before the first source is opened.
-    pub fn restore_equalizer(&self, enabled: bool, gains_db: [f32; 10]) {
+    /// Restore the persisted EQ curve and preamp before the first source is opened.
+    pub fn restore_equalizer(&self, enabled: bool, gains_db: [f32; 10], preamp_db: f32) {
         self.state
             .borrow()
             .equalizer
-            .set_settings(enabled, gains_db);
+            .set_settings(enabled, gains_db, preamp_db);
     }
 
     pub fn set_mono_enabled(&self, enabled: bool) {
@@ -290,6 +290,10 @@ impl PlaybackController {
 
     pub fn set_equalizer_gains_db(&self, gains_db: [f32; 10]) {
         self.state.borrow().equalizer.set_gains_db(gains_db);
+    }
+
+    pub fn set_equalizer_preamp_db(&self, preamp_db: f32) {
+        self.state.borrow().equalizer.set_preamp_db(preamp_db);
     }
 
     fn open_track_with_paused(

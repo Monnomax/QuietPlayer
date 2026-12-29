@@ -54,7 +54,11 @@ pub fn run() -> glib::ExitCode {
     {
         let state = app_state.borrow();
         controller.restore_modes(state.shuffle_enabled, state.repeat_mode);
-        controller.restore_equalizer(state.equalizer_enabled, state.equalizer_gains_db);
+        controller.restore_equalizer(
+            state.equalizer_enabled,
+            state.equalizer_gains_db,
+            state.equalizer_preamp_db,
+        );
         controller.set_balance_percent(state.balance_percent);
         controller.set_mono_enabled(state.mono_enabled);
         controller.restore_replay_gain(state.replay_gain_mode, state.replay_gain_prevent_clipping);
@@ -1038,6 +1042,7 @@ fn show_window(
 
     let initial_equalizer_enabled = app_state.borrow().equalizer_enabled;
     let initial_equalizer_gains_db = app_state.borrow().equalizer_gains_db;
+    let initial_equalizer_preamp_db = app_state.borrow().equalizer_preamp_db;
 
     let controller_for_equalizer_enabled = Rc::clone(&controller);
     let app_state_for_equalizer_enabled = Rc::clone(&app_state);
@@ -1053,22 +1058,45 @@ fn show_window(
         }
     });
 
+    let equalizer_save_pending = Rc::new(Cell::new(false));
+
     let controller_for_equalizer_gains = Rc::clone(&controller);
     let app_state_for_equalizer_gains = Rc::clone(&app_state);
-    let equalizer_save_pending = Rc::new(Cell::new(false));
+    let save_pending_for_gains = Rc::clone(&equalizer_save_pending);
     let on_equalizer_gains_changed: Rc<dyn Fn([f32; 10])> = Rc::new(move |gains_db| {
         controller_for_equalizer_gains.set_equalizer_gains_db(gains_db);
         app_state_for_equalizer_gains
             .borrow_mut()
             .equalizer_gains_db = gains_db;
-        // Persist slider changes in short intervals, not on every pointer event.
-        if !equalizer_save_pending.replace(true) {
-            let pending = Rc::clone(&equalizer_save_pending);
+        // Share one debounce timer between the ten bands and the preamp.
+        if !save_pending_for_gains.replace(true) {
+            let pending = Rc::clone(&save_pending_for_gains);
             let state = Rc::clone(&app_state_for_equalizer_gains);
             glib::timeout_add_local(Duration::from_millis(300), move || {
                 pending.set(false);
                 if let Err(error) = state.borrow().save() {
                     eprintln!("Quiet Player: не вдалося зберегти криву еквалайзера: {error}");
+                }
+                glib::ControlFlow::Break
+            });
+        }
+    });
+
+    let controller_for_equalizer_preamp = Rc::clone(&controller);
+    let app_state_for_equalizer_preamp = Rc::clone(&app_state);
+    let save_pending_for_preamp = Rc::clone(&equalizer_save_pending);
+    let on_equalizer_preamp_changed: Rc<dyn Fn(f32)> = Rc::new(move |preamp_db| {
+        controller_for_equalizer_preamp.set_equalizer_preamp_db(preamp_db);
+        app_state_for_equalizer_preamp
+            .borrow_mut()
+            .equalizer_preamp_db = preamp_db;
+        if !save_pending_for_preamp.replace(true) {
+            let pending = Rc::clone(&save_pending_for_preamp);
+            let state = Rc::clone(&app_state_for_equalizer_preamp);
+            glib::timeout_add_local(Duration::from_millis(300), move || {
+                pending.set(false);
+                if let Err(error) = state.borrow().save() {
+                    eprintln!("Quiet Player: не вдалося зберегти Preamp: {error}");
                 }
                 glib::ControlFlow::Break
             });
@@ -1161,8 +1189,10 @@ fn show_window(
         &window,
         initial_equalizer_enabled,
         initial_equalizer_gains_db,
+        initial_equalizer_preamp_db,
         on_equalizer_enabled_changed,
         Rc::clone(&on_equalizer_gains_changed),
+        Rc::clone(&on_equalizer_preamp_changed),
         eq_preset_store,
         on_equalizer_preset_selected,
     );

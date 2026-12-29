@@ -62,6 +62,7 @@ pub struct AppState {
     pub alphabet_search_enabled: bool,
     pub equalizer_enabled: bool,
     pub equalizer_gains_db: [f32; 10],
+    pub equalizer_preamp_db: f32,
     pub replay_gain_mode: ReplayGainMode,
     pub replay_gain_prevent_clipping: bool,
     pub balance_percent: i32,
@@ -105,6 +106,7 @@ impl Default for AppState {
             alphabet_search_enabled: true,
             equalizer_enabled: false,
             equalizer_gains_db: [0.0; 10],
+            equalizer_preamp_db: 0.0,
             replay_gain_mode: ReplayGainMode::Off,
             replay_gain_prevent_clipping: true,
             balance_percent: 0,
@@ -191,6 +193,7 @@ impl AppState {
                 .unwrap_or(true),
             equalizer_enabled: values.get("equalizer_enabled").copied() == Some("true"),
             equalizer_gains_db: parse_equalizer_gains(values.get("equalizer_gains_db").copied()),
+            equalizer_preamp_db: parse_equalizer_preamp(values.get("equalizer_preamp_db").copied()),
             replay_gain_mode: ReplayGainMode::from_key(values.get("replay_gain_mode").copied()),
             replay_gain_prevent_clipping: values
                 .get("replay_gain_prevent_clipping")
@@ -354,13 +357,18 @@ impl AppState {
             .map(|gain| format!("{gain:.1}"))
             .collect::<Vec<_>>()
             .join(",");
+        let equalizer_preamp_db = if self.equalizer_preamp_db.is_finite() {
+            self.equalizer_preamp_db.clamp(-12.0, 12.0)
+        } else {
+            0.0
+        };
         let replay_gain_mode = self.replay_gain_mode.as_key();
         let wheel_scroll_rows =
             crate::list_scrolling::clamp_wheel_scroll_rows(self.wheel_scroll_rows);
         let delete_action = self.delete_action.as_key();
         let delete_confirmation_required = self.delete_confirmation_required;
         let contents = format!(
-            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nreplay_gain_mode={replay_gain_mode}\nreplay_gain_prevent_clipping={}\nbalance_percent={}\nmono_enabled={}\nwheel_scroll_rows={wheel_scroll_rows}\ndelete_action={delete_action}\ndelete_confirmation_required={delete_confirmation_required}\nfade_pause_resume_enabled={}\nfade_seek_enabled={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\nsidebar_special_selection={sidebar_special_selection}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
+            "version={STATE_VERSION}\nshuffle_enabled={}\nrepeat_mode={repeat_mode}\nright_timecode_remaining={}\nauto_column_width={}\nlaunch_fullscreen={}\nalphabet_search_enabled={}\nequalizer_enabled={}\nequalizer_gains_db={}\nequalizer_preamp_db={equalizer_preamp_db:.1}\nreplay_gain_mode={replay_gain_mode}\nreplay_gain_prevent_clipping={}\nbalance_percent={}\nmono_enabled={}\nwheel_scroll_rows={wheel_scroll_rows}\ndelete_action={delete_action}\ndelete_confirmation_required={delete_confirmation_required}\nfade_pause_resume_enabled={}\nfade_seek_enabled={}\nignore_articles_in_artist_sorting={}\nsort_column={sort_column}\nsort_ascending={}\nsort_criteria={sort_criteria}\nlast_track_hex={last_track_hex}\nlast_position_ms={}\nsidebar_visible={}\nsidebar_selected_artist_hex={sidebar_selected_artist_hex}\nsidebar_selected_album_hex={sidebar_selected_album_hex}\nsidebar_selected_initial_hex={sidebar_selected_initial_hex}\nsidebar_expanded_artists_hex={sidebar_expanded_artists_hex}\nsidebar_scroll_value={sidebar_scroll_value}\nsidebar_special_selection={sidebar_special_selection}\ntrack_search_query_hex={track_search_query_hex}\ntrack_filter_artist_hex={track_filter_artist_hex}\ntrack_filter_album_hex={track_filter_album_hex}\ntrack_vertical_scroll={track_vertical_scroll}\ntrack_horizontal_scroll={track_horizontal_scroll}\nlibrary_view_saved={}\n",
             self.shuffle_enabled,
             self.right_timecode_remaining,
             self.auto_column_width,
@@ -414,6 +422,14 @@ fn parse_equalizer_gains(value: Option<&str>) -> [f32; 10] {
         return [0.0; 10];
     }
     std::array::from_fn(|index| parsed[index].clamp(-12.0, 12.0))
+}
+
+fn parse_equalizer_preamp(value: Option<&str>) -> f32 {
+    value
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|gain| gain.is_finite())
+        .unwrap_or(0.0)
+        .clamp(-12.0, 12.0)
 }
 
 fn is_valid_sort_column(column: &str) -> bool {
@@ -690,5 +706,15 @@ mod multi_sort_state_tests {
             super::parse_equalizer_gains(Some("1,2,no,4,5,6,7,8,9,10")),
             [0.0; 10]
         );
+    }
+
+    #[test]
+    fn equalizer_preamp_parser_defaults_and_clamps_values() {
+        assert_eq!(super::parse_equalizer_preamp(None), 0.0);
+        assert_eq!(super::parse_equalizer_preamp(Some("bad")), 0.0);
+        assert_eq!(super::parse_equalizer_preamp(Some("NaN")), 0.0);
+        assert_eq!(super::parse_equalizer_preamp(Some("3.5")), 3.5);
+        assert_eq!(super::parse_equalizer_preamp(Some("-30")), -12.0);
+        assert_eq!(super::parse_equalizer_preamp(Some("30")), 12.0);
     }
 }

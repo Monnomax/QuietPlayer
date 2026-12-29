@@ -13,6 +13,7 @@ const BAND_Q: f32 = 1.414_213_5;
 struct EqualizerShared {
     enabled: AtomicBool,
     gains_db: [AtomicU32; 10],
+    preamp_db: AtomicU32,
     revision: AtomicU64,
 }
 
@@ -28,6 +29,7 @@ impl Default for EqualizerControl {
             shared: Arc::new(EqualizerShared {
                 enabled: AtomicBool::new(false),
                 gains_db: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
+                preamp_db: AtomicU32::new(0.0_f32.to_bits()),
                 revision: AtomicU64::new(0),
             }),
         }
@@ -35,11 +37,14 @@ impl Default for EqualizerControl {
 }
 
 impl EqualizerControl {
-    pub(crate) fn set_settings(&self, enabled: bool, gains_db: [f32; 10]) {
+    pub(crate) fn set_settings(&self, enabled: bool, gains_db: [f32; 10], preamp_db: f32) {
         self.shared.enabled.store(enabled, Ordering::Relaxed);
         for (slot, gain) in self.shared.gains_db.iter().zip(gains_db) {
             slot.store(sanitize_gain(gain).to_bits(), Ordering::Relaxed);
         }
+        self.shared
+            .preamp_db
+            .store(sanitize_gain(preamp_db).to_bits(), Ordering::Relaxed);
         self.shared.revision.fetch_add(1, Ordering::Release);
     }
 
@@ -63,6 +68,13 @@ impl EqualizerControl {
         }
     }
 
+    pub(crate) fn set_preamp_db(&self, preamp_db: f32) {
+        let bits = sanitize_gain(preamp_db).to_bits();
+        if self.shared.preamp_db.swap(bits, Ordering::Relaxed) != bits {
+            self.shared.revision.fetch_add(1, Ordering::Release);
+        }
+    }
+
     fn revision(&self) -> u64 {
         self.shared.revision.load(Ordering::Acquire)
     }
@@ -76,6 +88,10 @@ impl EqualizerControl {
             f32::from_bits(self.shared.gains_db[index].load(Ordering::Relaxed))
         })
     }
+
+    fn preamp_db(&self) -> f32 {
+        f32::from_bits(self.shared.preamp_db.load(Ordering::Relaxed))
+    }
 }
 
 fn sanitize_gain(gain: f32) -> f32 {
@@ -84,6 +100,10 @@ fn sanitize_gain(gain: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+fn preamp_linear_gain(preamp_db: f32) -> f32 {
+    10.0_f32.powf(sanitize_gain(preamp_db) / 20.0)
 }
 
 #[derive(Clone, Copy)]
@@ -164,6 +184,7 @@ pub(crate) struct EqualizerSource<I> {
     coefficients: [BiquadCoefficients; 10],
     channel_states: Vec<[BiquadState; 10]>,
     next_channel: usize,
+    preamp_gain: f32,
     enabled: bool,
     applied_revision: u64,
 }
@@ -180,6 +201,7 @@ where
             coefficients: [BiquadCoefficients::default(); 10],
             channel_states: vec![[BiquadState::default(); 10]; channels],
             next_channel: 0,
+            preamp_gain: 1.0,
             enabled: false,
             applied_revision: u64::MAX,
         }
@@ -200,6 +222,7 @@ where
 
         let enabled = self.control.enabled();
         let gains = self.control.gains_db();
+        self.preamp_gain = preamp_linear_gain(self.control.preamp_db());
         let sample_rate = self.inner.sample_rate().get() as f32;
         self.coefficients = std::array::from_fn(|index| {
             BiquadCoefficients::peaking(sample_rate, BAND_FREQUENCIES[index], gains[index])
@@ -234,7 +257,8 @@ where
             return Some(input);
         }
 
-        let mut output = input;
+        // Apply the global preamp before the ten peaking filters, like a hardware EQ.
+        let mut output = input * self.preamp_gain;
         for (band, coefficients) in self.coefficients.iter().copied().enumerate() {
             output = self.channel_states[channel][band].process(output, coefficients);
         }
@@ -289,6 +313,17 @@ mod tests {
         let control = EqualizerControl::default();
         assert!(!control.enabled());
         assert_eq!(control.gains_db(), [0.0; 10]);
+        assert_eq!(control.preamp_db(), 0.0);
+    }
+
+    #[test]
+    fn preamp_db_is_converted_to_linear_gain() {
+        assert!((super::preamp_linear_gain(0.0) - 1.0).abs() < 0.000_001);
+        assert!((super::preamp_linear_gain(-6.0) - 0.501_187_2).abs() < 0.000_01);
+        assert!((super::preamp_linear_gain(6.0) - 1.995_262_3).abs() < 0.000_02);
+        assert!(
+            (super::preamp_linear_gain(30.0) - super::preamp_linear_gain(12.0)).abs() < 0.000_01
+        );
     }
 
     #[test]

@@ -633,8 +633,10 @@ impl EqualizerWindow {
         parent: &adw::ApplicationWindow,
         enabled: bool,
         gains_db: [f32; 10],
+        preamp_db: f32,
         on_enabled_changed: Rc<dyn Fn(bool)>,
         on_gains_changed: Rc<dyn Fn([f32; 10])>,
+        on_preamp_changed: Rc<dyn Fn(f32)>,
         presets: EqPresetStore,
         on_preset_selected: Rc<dyn Fn(Option<String>)>,
     ) -> Self {
@@ -727,6 +729,46 @@ impl EqualizerWindow {
         bands.set_homogeneous(true);
 
         let scales: Rc<RefCell<Vec<gtk::Scale>>> = Rc::new(RefCell::new(Vec::with_capacity(10)));
+
+        let preamp_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        preamp_column.add_css_class("quiet-player-equalizer-column");
+        preamp_column.add_css_class("quiet-player-equalizer-preamp-column");
+        preamp_column.set_hexpand(true);
+        preamp_column.set_vexpand(true);
+        preamp_column.set_halign(gtk::Align::Center);
+
+        let preamp_value_label = gtk::Label::new(None);
+        preamp_value_label.set_width_chars(5);
+        preamp_value_label.add_css_class("quiet-player-equalizer-value");
+
+        let preamp_scale = gtk::Scale::with_range(gtk::Orientation::Vertical, -12.0, 12.0, 0.5);
+        preamp_scale.set_inverted(true);
+        preamp_scale.set_draw_value(false);
+        preamp_scale.set_digits(1);
+        preamp_scale.set_increments(0.5, 0.5);
+        preamp_scale.set_vexpand(true);
+        preamp_scale.set_valign(gtk::Align::Fill);
+        preamp_scale.set_value(f64::from(preamp_db.clamp(-12.0, 12.0)));
+        preamp_scale.add_css_class("quiet-player-equalizer-scale");
+        preamp_value_label.set_text(&format!("{:+.1}", preamp_scale.value()));
+
+        let preamp_value_label_for_change = preamp_value_label.clone();
+        let on_preamp_changed_for_scale = Rc::clone(&on_preamp_changed);
+        preamp_scale.connect_value_changed(move |scale| {
+            let value = scale.value() as f32;
+            preamp_value_label_for_change.set_text(&format!("{value:+.1}"));
+            on_preamp_changed_for_scale(value);
+        });
+
+        let preamp_name_label = gtk::Label::new(Some("Preamp"));
+        preamp_name_label.add_css_class("quiet-player-equalizer-frequency");
+        crate::tooltips::set_tooltip_text(&preamp_name_label, Some("Попереднє підсилення"));
+
+        preamp_column.append(&preamp_value_label);
+        preamp_column.append(&preamp_scale);
+        preamp_column.append(&preamp_name_label);
+        bands.append(&preamp_column);
+
         for (index, frequency) in BAND_FREQUENCIES.iter().copied().enumerate() {
             let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
             column.add_css_class("quiet-player-equalizer-column");
@@ -824,17 +866,12 @@ impl EqualizerWindow {
             switch_for_selection.set_active(true);
         });
 
-        let range_hint = gtk::Label::new(Some(
-            "−12 dB                         0 dB                         +12 dB",
-        ));
-        range_hint.set_xalign(0.5);
-        range_hint.add_css_class("quiet-player-equalizer-range-hint");
-        root.append(&range_hint);
-
         let scales_for_reset = Rc::clone(&scales);
+        let preamp_scale_for_reset = preamp_scale.clone();
         let dropdown_for_reset = preset_dropdown.clone();
         reset_button.connect_clicked(move |_| {
             dropdown_for_reset.set_selected(0);
+            preamp_scale_for_reset.set_value(0.0);
             let current_scales = scales_for_reset.borrow().clone();
             for scale in current_scales {
                 scale.set_value(0.0);
