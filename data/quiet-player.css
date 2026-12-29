@@ -112,18 +112,9 @@ window.light popover.background.quiet-player-popup button.quiet-player-popup-ico
     background-color: rgba(0, 0, 0, 0.05);
 }
 
-/* Shared separator treatment. */
+/* Popup separators keep their spacing; appearance is defined globally below. */
 separator.quiet-player-popup-separator {
-    min-height: 1px;
     margin: 4px 0;
-}
-
-window.dark separator.quiet-player-popup-separator {
-    background-color: rgba(255, 255, 255, 0.10);
-}
-
-window.light separator.quiet-player-popup-separator {
-    background-color: rgba(0, 0, 0, 0.10);
 }
 
 /* ------------------------------ MainBar ------------------------------ */
@@ -286,16 +277,23 @@ window.light .quiet-player-search-entry {
 
 /* ----------------------------- Separators --------------------------- */
 
-.quiet-player-panel-separator {
+/* One appearance for native GtkSeparator widgets and custom separator boxes. */
+separator,
+.quiet-player-panel-separator,
+.quiet-player-column-separator {
     min-width: 1px;
     min-height: 1px;
 }
 
-window.dark .quiet-player-panel-separator {
+window.dark separator,
+window.dark .quiet-player-panel-separator,
+window.dark .quiet-player-column-separator {
     background-color: #1e1e1e;
 }
 
-window.light .quiet-player-panel-separator {
+window.light separator,
+window.light .quiet-player-panel-separator,
+window.light .quiet-player-column-separator {
     background-color: #d8d8dc;
 }
 
@@ -626,17 +624,9 @@ window.light .quiet-player-column-header .quiet-player-column-sort-icon {
     background-color: transparent;
 }
 
+/* Keep the column divider tall enough; its color comes from the shared rule. */
 .quiet-player-column-separator {
-    min-width: 1px;
     min-height: 20px;
-}
-
-window.dark .quiet-player-column-separator {
-    background-color: #1e1e1e;
-}
-
-window.light .quiet-player-column-separator {
-    background-color: #dcd8d8;
 }
 
 window.dark .quiet-player-column-resize-handle:hover {
@@ -1141,7 +1131,7 @@ label.quiet-player-track-info-value {
 window.dark.quiet-player-track-info-window .quiet-player-track-info-root,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-header,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-top-bar,
-window.dark.quiet-player-track-info-window .quiet-player-track-info-tabs,
+window.dark.quiet-player-track-info-window .quiet-player-window-tab-bar,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-content-bar,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-stack,
 window.dark.quiet-player-track-info-window .quiet-player-track-info-bottom-bar,
@@ -1157,7 +1147,7 @@ window.dark.quiet-player-track-info-window .quiet-player-track-info-artwork {
 window.light.quiet-player-track-info-window .quiet-player-track-info-root,
 window.light.quiet-player-track-info-window .quiet-player-track-info-header,
 window.light.quiet-player-track-info-window .quiet-player-track-info-top-bar,
-window.light.quiet-player-track-info-window .quiet-player-track-info-tabs,
+window.light.quiet-player-track-info-window .quiet-player-window-tab-bar,
 window.light.quiet-player-track-info-window .quiet-player-track-info-content-bar,
 window.light.quiet-player-track-info-window .quiet-player-track-info-stack,
 window.light.quiet-player-track-info-window .quiet-player-track-info-bottom-bar,
@@ -1170,7 +1160,7 @@ window.light.quiet-player-track-info-window .quiet-player-track-info-artwork {
     box-shadow: none;
 }
 
-.quiet-player-track-info-tabs {
+.quiet-player-window-tab-bar {
     min-height: 0px;
     padding: 0;
     margin: 20px;
@@ -1254,7 +1244,7 @@ button.quiet-player-track-info-navigation-button {
 
 /* -------- Track Info tabs: fully CSS-controlled StackSwitcher -------- */
 
-stackswitcher.quiet-player-track-info-switcher {
+stackswitcher.quiet-player-window-tab-switcher {
     min-width: 0;
     min-height: 0;
     padding: 0;
@@ -1265,7 +1255,7 @@ stackswitcher.quiet-player-track-info-switcher {
     box-shadow: none;
 }
 
-stackswitcher.quiet-player-track-info-switcher button {
+stackswitcher.quiet-player-window-tab-switcher button {
     min-width: 0;
     min-height: 32px;
     padding: 0 10px;
@@ -1279,45 +1269,45 @@ stackswitcher.quiet-player-track-info-switcher button {
     font-weight: 600;
 }
 
-stackswitcher.quiet-player-track-info-switcher button label {
+stackswitcher.quiet-player-window-tab-switcher button label {
     margin: 0;
     padding: 0;
 }
 
-window.dark stackswitcher.quiet-player-track-info-switcher button {
+window.dark stackswitcher.quiet-player-window-tab-switcher button {
     color: #a6a6a6;
     background-color: #1e1e1e;
 }
 
-window.light stackswitcher.quiet-player-track-info-switcher button {
+window.light stackswitcher.quiet-player-window-tab-switcher button {
     color: #55555c;
 }
 
-window.dark stackswitcher.quiet-player-track-info-switcher button:hover {
+window.dark stackswitcher.quiet-player-window-tab-switcher button:hover {
     background-color: rgba(255, 255, 255, 0.07);
     color: #e0e0e0;
 }
 
-window.light stackswitcher.quiet-player-track-info-switcher button:hover {
+window.light stackswitcher.quiet-player-window-tab-switcher button:hover {
     background-color: rgba(0, 0, 0, 0.05);
     color: #252529;
 }
 
-window.dark stackswitcher.quiet-player-track-info-switcher button:checked {
+window.dark stackswitcher.quiet-player-window-tab-switcher button:checked {
     background-color: #3c3c3c;
     color: #f0f0f0;
 }
 
-window.light stackswitcher.quiet-player-track-info-switcher button:checked {
+window.light stackswitcher.quiet-player-window-tab-switcher button:checked {
     background-color: #e8e4ee;
     color: #252529;
 }
 
-window.dark stackswitcher.quiet-player-track-info-switcher button:checked:hover {
+window.dark stackswitcher.quiet-player-window-tab-switcher button:checked:hover {
     background-color: #38383f;
 }
 
-window.light stackswitcher.quiet-player-track-info-switcher button:checked:hover {
+window.light stackswitcher.quiet-player-window-tab-switcher button:checked:hover {
     background-color: #ded9e8;
 }
 

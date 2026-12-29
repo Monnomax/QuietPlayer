@@ -828,23 +828,8 @@ impl EqualizerWindow {
         reset_button.add_css_class("quiet-player-equalizer-reset");
         top_bar.set_end_widget(Some(&reset_button));
 
-        let equalizer_tab = gtk::ToggleButton::with_label("Еквалайзер");
-        equalizer_tab.add_css_class("flat");
-        equalizer_tab.set_margin_top(2);
-        equalizer_tab.set_margin_bottom(6);
-        let effects_tab = gtk::ToggleButton::with_label("Ефекти");
-        effects_tab.add_css_class("flat");
-        effects_tab.set_margin_top(2);
-        effects_tab.set_margin_bottom(6);
-        effects_tab.set_group(Some(&equalizer_tab));
-        equalizer_tab.set_active(true);
-
-        let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        tabs.add_css_class("linked");
-        tabs.set_halign(gtk::Align::Center);
-        tabs.append(&equalizer_tab);
-        tabs.append(&effects_tab);
-        top_bar.set_center_widget(Some(&tabs));
+        // Match TrackInfo's tab-bar spacing and use its shared StackSwitcher style.
+        top_bar.add_css_class("quiet-player-window-tab-bar");
         root.append(&top_bar);
 
         let top_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
@@ -969,7 +954,7 @@ impl EqualizerWindow {
             bands.append(&column);
         }
         equalizer_page.append(&bands);
-        center_stack.add_named(&equalizer_page, Some("equalizer"));
+        center_stack.add_titled(&equalizer_page, Some("equalizer"), "Еквалайзер");
 
         let effects_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         effects_page.set_size_request(-1, 220);
@@ -979,23 +964,24 @@ impl EqualizerWindow {
         effects_placeholder.set_valign(gtk::Align::Center);
         effects_placeholder.set_vexpand(true);
         effects_page.append(&effects_placeholder);
-        center_stack.add_named(&effects_page, Some("effects"));
+        center_stack.add_titled(&effects_page, Some("effects"), "Ефекти");
         center_bar.append(&center_stack);
         root.append(&center_bar);
 
-        let stack_for_equalizer_tab = center_stack.clone();
-        equalizer_tab.connect_toggled(move |button| {
-            if button.is_active() {
-                stack_for_equalizer_tab.set_visible_child_name("equalizer");
-            }
-        });
-        let stack_for_effects_tab = center_stack.clone();
-        effects_tab.connect_toggled(move |button| {
-            if button.is_active() {
-                stack_for_effects_tab.set_visible_child_name("effects");
-            }
-        });
+        // Native tabs match TrackInfo and stay synchronized with the Stack.
+        let switcher = gtk::StackSwitcher::new();
+        switcher.set_stack(Some(&center_stack));
+        switcher.add_css_class("quiet-player-window-tab-switcher");
+        switcher.set_halign(gtk::Align::Center);
+        // Preserve the original tab margins: they contribute to TopBar's natural height.
+        switcher.set_margin_top(0);
+        switcher.set_margin_bottom(0);
+        top_bar.set_center_widget(Some(&switcher));
         center_stack.set_visible_child_name("equalizer");
+
+        // Dragging and double-click maximize are available on empty TopBar space;
+        // switches, reset, and tab buttons keep their normal interactions.
+        crate::track_info::install_window_top_bar_interactions(&window, &top_bar);
 
         let bottom_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
         root.append(&bottom_separator);

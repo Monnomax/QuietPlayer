@@ -156,7 +156,7 @@ pub fn present_multiple_details(
     let top_bar = gtk::CenterBox::new();
     top_bar.set_hexpand(true);
     top_bar.add_css_class("quiet-player-track-info-top-bar");
-    top_bar.add_css_class("quiet-player-track-info-tabs");
+    top_bar.add_css_class("quiet-player-window-tab-bar");
 
     let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content_bar.set_hexpand(true);
@@ -206,7 +206,7 @@ pub fn present_multiple_details(
 
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
-    switcher.add_css_class("quiet-player-track-info-switcher");
+    switcher.add_css_class("quiet-player-window-tab-switcher");
     switcher.set_halign(gtk::Align::Center);
     top_bar.set_center_widget(Some(&switcher));
     content_bar.append(&stack);
@@ -272,7 +272,7 @@ pub fn present_multiple_details(
     root.append(&top_bar);
     root.append(&content_bar);
     root.append(&bottom_bar);
-    install_track_info_window_interactions(&window, &top_bar);
+    install_window_top_bar_interactions(&window, &top_bar);
     window.set_content(Some(&root));
     window.present();
 }
@@ -324,7 +324,7 @@ pub fn present(
     let top_bar = gtk::CenterBox::new();
     top_bar.set_hexpand(true);
     top_bar.add_css_class("quiet-player-track-info-top-bar");
-    top_bar.add_css_class("quiet-player-track-info-tabs");
+    top_bar.add_css_class("quiet-player-window-tab-bar");
 
     // ContentBar: the stack expands to consume all space between the bars.
     let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -415,7 +415,7 @@ pub fn present(
     // Use GTK's native tab buttons instead of custom, text-only ToggleButtons.
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
-    switcher.add_css_class("quiet-player-track-info-switcher");
+    switcher.add_css_class("quiet-player-window-tab-switcher");
     switcher.set_halign(gtk::Align::Center);
     top_bar.set_center_widget(Some(&switcher));
 
@@ -640,7 +640,7 @@ pub fn present(
     bottom_bar.set_end_widget(Some(&actions));
     root.append(&bottom_bar);
 
-    install_track_info_window_interactions(&window, &top_bar);
+    install_window_top_bar_interactions(&window, &top_bar);
 
     window.set_content(Some(&root));
     window.present();
@@ -683,10 +683,9 @@ fn install_track_info_close_guard(
     });
 }
 
-/// Installs window interactions that are active only over the TopBar.
-/// The click gesture handles double-click; dragging starts only after the
-/// pointer has moved at least 8 px, matching MainBar's interaction model.
-fn install_track_info_window_interactions(window: &adw::Window, top_bar: &gtk::CenterBox) {
+/// Installs shared top-bar interactions: drag to move and double-click to
+/// maximize or restore. Interactive controls retain their own behavior.
+pub(crate) fn install_window_top_bar_interactions(window: &adw::Window, top_bar: &gtk::CenterBox) {
     use std::cell::{Cell, RefCell};
 
     let click = gtk::GestureClick::new();
@@ -703,7 +702,7 @@ fn install_track_info_window_interactions(window: &adw::Window, top_bar: &gtk::C
             return;
         };
 
-        match track_info_top_bar_target(&window, &top_bar, x, y) {
+        match window_top_bar_interaction_target(&window, &top_bar, x, y) {
             Some(true) | None => {
                 let _ = gesture.set_state(gtk::EventSequenceState::Denied);
             }
@@ -748,8 +747,10 @@ fn install_track_info_window_interactions(window: &adw::Window, top_bar: &gtk::C
                 return;
             };
 
-            candidate
-                .set(track_info_top_bar_target(&window, &top_bar, start_x, start_y) == Some(false));
+            candidate.set(
+                window_top_bar_interaction_target(&window, &top_bar, start_x, start_y)
+                    == Some(false),
+            );
             started.set(false);
             origin.set((start_x, start_y));
             *device_slot.borrow_mut() = gesture.device();
@@ -834,8 +835,8 @@ fn install_track_info_window_interactions(window: &adw::Window, top_bar: &gtk::C
 
 /// Returns Some(false) only for a non-interactive point inside TopBar.
 /// Interactive children keep their own click behavior; points outside TopBar
-/// are rejected so the rest of TrackInfo never moves or maximizes the window.
-fn track_info_top_bar_target(
+/// are rejected so the rest of the window never moves or maximizes.
+fn window_top_bar_interaction_target(
     window: &adw::Window,
     top_bar: &gtk::CenterBox,
     x: f64,
