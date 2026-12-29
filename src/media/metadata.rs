@@ -13,6 +13,7 @@ pub struct TrackMetadata {
     pub artist_album: String,
     pub track_number: Option<u32>,
     pub replay_gain: ReplayGainInfo,
+    pub genre: Option<String>,
 }
 
 /// Read common tags. If the title tag is missing, use the file name.
@@ -32,6 +33,7 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
             artist_album: String::new(),
             track_number: None,
             replay_gain: ReplayGainInfo::default(),
+            genre: None,
         };
     };
 
@@ -41,6 +43,10 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
         first_tag_value(&tagged_file, ItemKey::ReplayGainTrackPeak),
         first_tag_value(&tagged_file, ItemKey::ReplayGainAlbumPeak),
     );
+    let genre = first_tag_value(&tagged_file, ItemKey::Genre)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
 
     let Some(tag) = tagged_file
         .primary_tag()
@@ -53,6 +59,7 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
             artist_album: String::new(),
             track_number: None,
             replay_gain,
+            genre,
         };
     };
 
@@ -88,6 +95,7 @@ pub fn read_track_metadata(path: &Path) -> TrackMetadata {
         artist_album,
         track_number,
         replay_gain,
+        genre,
     }
 }
 

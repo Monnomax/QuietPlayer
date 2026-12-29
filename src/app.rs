@@ -11,7 +11,7 @@ use adw::prelude::*;
 use adw::{gtk, Application, ApplicationWindow};
 
 use crate::app_state::{AppState, DeleteAction, SortState};
-use crate::equalizer::EqualizerWindow;
+use crate::equalizer::{EqGenreSettings, EqPresetStore, EqualizerWindow};
 use crate::main_bar::MainBar;
 use crate::media::artwork::extract_album_art;
 use crate::media::library::{
@@ -37,6 +37,9 @@ struct PlaybackLibraryContext {
     track_list: TrackListViewState,
 }
 
+type TrackGenreCallback = Rc<dyn Fn(Option<&str>)>;
+type TrackGenreCallbackSlot = Rc<RefCell<Option<TrackGenreCallback>>>;
+
 const WINDOW_WIDTH: i32 = 1200;
 const WINDOW_HEIGHT: i32 = 600;
 
@@ -57,6 +60,7 @@ pub fn run() -> glib::ExitCode {
         controller.restore_replay_gain(state.replay_gain_mode, state.replay_gain_prevent_clipping);
     }
     let main_bar_slot: Rc<RefCell<Option<MainBar>>> = Rc::new(RefCell::new(None));
+    let track_genre_callback_slot: TrackGenreCallbackSlot = Rc::new(RefCell::new(None));
     let library_stats = Arc::new(LibraryStatsStore::load());
 
     app.connect_startup(|_| {
@@ -67,6 +71,7 @@ pub fn run() -> glib::ExitCode {
         let controller = Rc::clone(&controller);
         let main_bar_slot = Rc::clone(&main_bar_slot);
         let app_state = Rc::clone(&app_state);
+        let track_genre_callback_slot = Rc::clone(&track_genre_callback_slot);
         let library_stats_for_activate = Arc::clone(&library_stats);
         app.connect_activate(move |app| {
             show_window(
@@ -74,6 +79,7 @@ pub fn run() -> glib::ExitCode {
                 Rc::clone(&controller),
                 Rc::clone(&main_bar_slot),
                 Rc::clone(&app_state),
+                Rc::clone(&track_genre_callback_slot),
                 Arc::clone(&library_stats_for_activate),
             );
         });
@@ -83,6 +89,7 @@ pub fn run() -> glib::ExitCode {
         let controller = Rc::clone(&controller);
         let main_bar_slot = Rc::clone(&main_bar_slot);
         let app_state = Rc::clone(&app_state);
+        let track_genre_callback_slot = Rc::clone(&track_genre_callback_slot);
         let library_stats_for_open = Arc::clone(&library_stats);
         app.connect_open(move |app, files, _hint| {
             show_window(
@@ -90,6 +97,7 @@ pub fn run() -> glib::ExitCode {
                 Rc::clone(&controller),
                 Rc::clone(&main_bar_slot),
                 Rc::clone(&app_state),
+                Rc::clone(&track_genre_callback_slot),
                 Arc::clone(&library_stats_for_open),
             );
 
@@ -101,7 +109,12 @@ pub fn run() -> glib::ExitCode {
                 return;
             };
 
-            open_track(&controller, &main_bar_slot, &path);
+            open_track(
+                &controller,
+                &main_bar_slot,
+                &path,
+                &track_genre_callback_slot,
+            );
         });
     }
 
@@ -112,12 +125,14 @@ fn open_track(
     controller: &PlaybackController,
     main_bar_slot: &Rc<RefCell<Option<MainBar>>>,
     path: &Path,
+    genre_callback_slot: &TrackGenreCallbackSlot,
 ) {
     let metadata = read_track_metadata(path);
     let artwork_path = extract_album_art(path);
 
     match controller.open_track_with_replay_gain(path, metadata.replay_gain) {
         Ok(()) => {
+            notify_track_genre(genre_callback_slot, metadata.genre.as_deref());
             if let Some(main_bar) = main_bar_slot.borrow().as_ref() {
                 main_bar.set_track_info(
                     &metadata.title,
@@ -142,6 +157,7 @@ fn restore_track(
     main_bar_slot: &Rc<RefCell<Option<MainBar>>>,
     path: &Path,
     position_ms: u64,
+    genre_callback_slot: &TrackGenreCallbackSlot,
 ) {
     let metadata = read_track_metadata(path);
     let artwork_path = extract_album_art(path);
@@ -152,6 +168,7 @@ fn restore_track(
         metadata.replay_gain,
     ) {
         Ok(()) => {
+            notify_track_genre(genre_callback_slot, metadata.genre.as_deref());
             if let Some(main_bar) = main_bar_slot.borrow().as_ref() {
                 main_bar.set_track_info(
                     &metadata.title,
@@ -175,6 +192,13 @@ fn restore_track(
 }
 
 // quiet-player-persist-sort-state
+fn notify_track_genre(slot: &TrackGenreCallbackSlot, genre: Option<&str>) {
+    let callback = slot.borrow().clone();
+    if let Some(callback) = callback {
+        callback(genre);
+    }
+}
+
 fn persist_sort_state(app_state: &Rc<RefCell<AppState>>, sort_state: SortState) {
     let result = {
         let mut state = app_state.borrow_mut();
@@ -298,6 +322,7 @@ fn show_window(
     controller: Rc<PlaybackController>,
     main_bar_slot: Rc<RefCell<Option<MainBar>>>,
     app_state: Rc<RefCell<AppState>>,
+    track_genre_callback_slot: TrackGenreCallbackSlot,
     library_stats: Arc<LibraryStatsStore>,
 ) {
     if let Some(window) = app
@@ -324,6 +349,50 @@ fn show_window(
         .build();
 
     crate::style::watch_system_theme(&window);
+
+    let eq_preset_store = EqPresetStore::load();
+    let eq_genre_settings = Rc::new(RefCell::new(EqGenreSettings::load(&eq_preset_store)));
+    let initial_gains_for_preset_match = app_state.borrow().equalizer_gains_db;
+    let active_eq_preset = Rc::new(RefCell::new(
+        eq_preset_store.matching_id(initial_gains_for_preset_match),
+    ));
+    let equalizer_window_slot: Rc<RefCell<Option<EqualizerWindow>>> = Rc::new(RefCell::new(None));
+
+    let presets_for_genre = eq_preset_store.clone();
+    let settings_for_genre = Rc::clone(&eq_genre_settings);
+    let controller_for_genre = Rc::clone(&controller);
+    let app_state_for_genre = Rc::clone(&app_state);
+    let active_preset_for_genre = Rc::clone(&active_eq_preset);
+    let equalizer_window_for_genre = Rc::clone(&equalizer_window_slot);
+    let on_track_genre_changed: TrackGenreCallback = Rc::new(move |genre| {
+        let preset_id = settings_for_genre.borrow().preset_for_genre(genre);
+        let Some(preset_id) = preset_id else {
+            return;
+        };
+        let Some(preset) = presets_for_genre.get_by_id(&preset_id) else {
+            eprintln!(
+                "Quiet Player: для жанру '{genre:?}' вибрано відсутній пресет '{preset_id}'."
+            );
+            return;
+        };
+
+        controller_for_genre.set_equalizer_enabled(true);
+        controller_for_genre.set_equalizer_gains_db(preset.gains_db);
+        *active_preset_for_genre.borrow_mut() = Some(preset_id.clone());
+        let save_result = {
+            let mut state = app_state_for_genre.borrow_mut();
+            state.equalizer_enabled = true;
+            state.equalizer_gains_db = preset.gains_db;
+            state.save()
+        };
+        if let Err(error) = save_result {
+            eprintln!("Quiet Player: не вдалося зберегти автоматично вибраний пресет: {error}");
+        }
+        if let Some(equalizer_window) = equalizer_window_for_genre.borrow().as_ref() {
+            equalizer_window.apply_preset(&preset_id, preset.gains_db);
+        }
+    });
+    *track_genre_callback_slot.borrow_mut() = Some(on_track_genre_changed);
 
     // Mirror the system color scheme on the application window. GTK CSS
     // can then use `window.dark` and `window.light` selectors.
@@ -354,6 +423,7 @@ fn show_window(
         let queue = Rc::clone(&playback_queue);
         let queue_ready = Rc::clone(&playback_queue_ready);
         let main_bar_slot = Rc::clone(&main_bar_slot);
+        let genre_slot_for_previous = Rc::clone(&track_genre_callback_slot);
         Rc::new(move || {
             if !queue_ready.get() {
                 return;
@@ -366,7 +436,7 @@ fn show_window(
                 snapshot.shuffle_enabled,
             );
             if let Some(path) = path {
-                open_track(&controller, &main_bar_slot, &path);
+                open_track(&controller, &main_bar_slot, &path, &genre_slot_for_previous);
             }
         })
     };
@@ -376,6 +446,7 @@ fn show_window(
         let queue = Rc::clone(&playback_queue);
         let queue_ready = Rc::clone(&playback_queue_ready);
         let main_bar_slot = Rc::clone(&main_bar_slot);
+        let genre_slot_for_next = Rc::clone(&track_genre_callback_slot);
         let queue_popover_slot = Rc::clone(&queue_popover_slot);
         Rc::new(move || {
             if !queue_ready.get() {
@@ -389,7 +460,7 @@ fn show_window(
                 snapshot.shuffle_enabled,
             );
             if let Some(path) = path {
-                open_track(&controller, &main_bar_slot, &path);
+                open_track(&controller, &main_bar_slot, &path, &genre_slot_for_next);
             }
             if let Some(popover) = queue_popover_slot.borrow().as_ref() {
                 popover.refresh();
@@ -413,6 +484,7 @@ fn show_window(
         let controller = Rc::clone(&controller);
         let queue = Rc::clone(&playback_queue);
         let main_bar_slot = Rc::clone(&main_bar_slot);
+        let genre_slot_for_uri = Rc::clone(&track_genre_callback_slot);
         Rc::new(move |uri| {
             let file = gio::File::for_uri(uri);
             let Some(path) = file.path().filter(|path| path.is_file()) else {
@@ -425,7 +497,7 @@ fn show_window(
             queue.set_shuffle_enabled(snapshot.shuffle_enabled, current_path.as_deref());
             queue.select_track(&path);
             drop(queue);
-            open_track(&controller, &main_bar_slot, &path);
+            open_track(&controller, &main_bar_slot, &path, &genre_slot_for_uri);
         })
     };
     let weak_window_for_mpris = window.downgrade();
@@ -466,7 +538,13 @@ fn show_window(
             (state.last_track.clone(), state.last_position_ms)
         };
         if let Some(path) = last_track.filter(|path| path.is_file()) {
-            restore_track(&controller, &main_bar_slot, &path, last_position_ms);
+            restore_track(
+                &controller,
+                &main_bar_slot,
+                &path,
+                last_position_ms,
+                &track_genre_callback_slot,
+            );
         }
     }
 
@@ -474,6 +552,7 @@ fn show_window(
     let controller_for_track_list = Rc::clone(&controller);
     let queue_for_track_list = Rc::clone(&playback_queue);
     let main_bar_slot_for_track_list = Rc::clone(&main_bar_slot);
+    let genre_slot_for_track_list = Rc::clone(&track_genre_callback_slot);
     let initial_sort_state = app_state.borrow().sort_criteria();
     let initial_auto_column_width = app_state.borrow().auto_column_width;
     let initial_ignore_articles_in_artist_sorting =
@@ -619,6 +698,7 @@ fn show_window(
                 &controller_for_track_list,
                 &main_bar_slot_for_track_list,
                 &path,
+                &genre_slot_for_track_list,
             );
         },
         Rc::clone(&on_track_info),
@@ -956,8 +1036,67 @@ fn show_window(
         }
     });
 
+    let initial_equalizer_enabled = app_state.borrow().equalizer_enabled;
+    let initial_equalizer_gains_db = app_state.borrow().equalizer_gains_db;
+
+    let controller_for_equalizer_enabled = Rc::clone(&controller);
+    let app_state_for_equalizer_enabled = Rc::clone(&app_state);
+    let on_equalizer_enabled_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
+        controller_for_equalizer_enabled.set_equalizer_enabled(enabled);
+        let result = {
+            let mut state = app_state_for_equalizer_enabled.borrow_mut();
+            state.equalizer_enabled = enabled;
+            state.save()
+        };
+        if let Err(error) = result {
+            eprintln!("Quiet Player: не вдалося зберегти стан еквалайзера: {error}");
+        }
+    });
+
+    let controller_for_equalizer_gains = Rc::clone(&controller);
+    let app_state_for_equalizer_gains = Rc::clone(&app_state);
+    let equalizer_save_pending = Rc::new(Cell::new(false));
+    let on_equalizer_gains_changed: Rc<dyn Fn([f32; 10])> = Rc::new(move |gains_db| {
+        controller_for_equalizer_gains.set_equalizer_gains_db(gains_db);
+        app_state_for_equalizer_gains
+            .borrow_mut()
+            .equalizer_gains_db = gains_db;
+        // Persist slider changes in short intervals, not on every pointer event.
+        if !equalizer_save_pending.replace(true) {
+            let pending = Rc::clone(&equalizer_save_pending);
+            let state = Rc::clone(&app_state_for_equalizer_gains);
+            glib::timeout_add_local(Duration::from_millis(300), move || {
+                pending.set(false);
+                if let Err(error) = state.borrow().save() {
+                    eprintln!("Quiet Player: не вдалося зберегти криву еквалайзера: {error}");
+                }
+                glib::ControlFlow::Break
+            });
+        }
+    });
+
+    let active_preset_for_selection = Rc::clone(&active_eq_preset);
+    let on_equalizer_preset_selected: Rc<dyn Fn(Option<String>)> = Rc::new(move |preset_id| {
+        *active_preset_for_selection.borrow_mut() = preset_id;
+    });
+
+    let active_preset_for_edit = Rc::clone(&active_eq_preset);
+    let gains_callback_for_edit = Rc::clone(&on_equalizer_gains_changed);
+    let equalizer_window_for_edit = Rc::clone(&equalizer_window_slot);
+    let on_preset_edited: Rc<dyn Fn(String, [f32; 10])> = Rc::new(move |preset_id, gains_db| {
+        if active_preset_for_edit.borrow().as_deref() == Some(preset_id.as_str()) {
+            gains_callback_for_edit(gains_db);
+            if let Some(equalizer_window) = equalizer_window_for_edit.borrow().as_ref() {
+                equalizer_window.set_gains_db(gains_db);
+            }
+        }
+    });
+
     let settings_window = SettingsWindow::new(
         app,
+        eq_preset_store.clone(),
+        Rc::clone(&eq_genre_settings),
+        Rc::clone(&on_preset_edited),
         track_list.auto_column_width_enabled(),
         Rc::new(move |enabled| {
             track_list_for_settings.set_auto_column_width_enabled(enabled);
@@ -1018,49 +1157,16 @@ fn show_window(
         Rc::clone(&on_sidebar_templates_changed),
     );
 
-    let initial_equalizer_enabled = app_state.borrow().equalizer_enabled;
-    let initial_equalizer_gains_db = app_state.borrow().equalizer_gains_db;
-    let controller_for_equalizer_enabled = Rc::clone(&controller);
-    let app_state_for_equalizer_enabled = Rc::clone(&app_state);
-    let on_equalizer_enabled_changed: Rc<dyn Fn(bool)> = Rc::new(move |enabled| {
-        controller_for_equalizer_enabled.set_equalizer_enabled(enabled);
-        let result = {
-            let mut state = app_state_for_equalizer_enabled.borrow_mut();
-            state.equalizer_enabled = enabled;
-            state.save()
-        };
-        if let Err(error) = result {
-            eprintln!("Quiet Player: не вдалося зберегти стан еквалайзера: {error}");
-        }
-    });
-    let controller_for_equalizer_gains = Rc::clone(&controller);
-    let app_state_for_equalizer_gains = Rc::clone(&app_state);
-    let equalizer_save_pending = Rc::new(Cell::new(false));
-    let on_equalizer_gains_changed: Rc<dyn Fn([f32; 10])> = Rc::new(move |gains_db| {
-        controller_for_equalizer_gains.set_equalizer_gains_db(gains_db);
-        app_state_for_equalizer_gains
-            .borrow_mut()
-            .equalizer_gains_db = gains_db;
-        // Persist slider drags in short intervals, not on every pointer event.
-        if !equalizer_save_pending.replace(true) {
-            let pending = Rc::clone(&equalizer_save_pending);
-            let state = Rc::clone(&app_state_for_equalizer_gains);
-            glib::timeout_add_local(Duration::from_millis(300), move || {
-                pending.set(false);
-                if let Err(error) = state.borrow().save() {
-                    eprintln!("Quiet Player: не вдалося зберегти криву еквалайзера: {error}");
-                }
-                glib::ControlFlow::Break
-            });
-        }
-    });
     let equalizer_window = EqualizerWindow::new(
         &window,
         initial_equalizer_enabled,
         initial_equalizer_gains_db,
         on_equalizer_enabled_changed,
-        on_equalizer_gains_changed,
+        Rc::clone(&on_equalizer_gains_changed),
+        eq_preset_store,
+        on_equalizer_preset_selected,
     );
+    *equalizer_window_slot.borrow_mut() = Some(equalizer_window.clone());
 
     let tool_bar = ToolBar::new();
 
@@ -1484,6 +1590,7 @@ fn show_window(
     let playback_queue_ready_for_timer = Rc::clone(&playback_queue_ready);
     let queue_order_revision_for_timer = Rc::clone(&queue_order_revision);
     let main_bar_slot_for_timer = Rc::clone(&main_bar_slot);
+    let genre_slot_for_timer = Rc::clone(&track_genre_callback_slot);
     let mpris_for_timer = mpris_server.clone();
     let library_stats_for_timer = Arc::clone(&library_stats);
     let side_bar_for_stats_timer = side_bar.clone();
@@ -1533,7 +1640,12 @@ fn show_window(
                     snapshot.shuffle_enabled,
                 );
                 if let Some(next_path) = next_path {
-                    open_track(&controller_for_timer, &main_bar_slot_for_timer, &next_path);
+                    open_track(
+                        &controller_for_timer,
+                        &main_bar_slot_for_timer,
+                        &next_path,
+                        &genre_slot_for_timer,
+                    );
                 }
                 if let Some(popover) = queue_popover_for_timer.borrow().as_ref() {
                     popover.refresh();

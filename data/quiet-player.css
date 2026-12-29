@@ -1050,6 +1050,15 @@ window.light.quiet-player-equalizer-window {
     border-spacing: 7px;
 }
 
+/* Tall ten-band editor nested inside each preset ExpanderRow. */
+.quiet-player-equalizer-preset-editor-row {
+    min-height: 226px;
+}
+
+.quiet-player-equalizer-preset-column {
+    min-width: 34px;
+}
+
 /* Settings window and its compact controls. */
 .quiet-player-wheel-scroll-spin {
     min-width: 76px;

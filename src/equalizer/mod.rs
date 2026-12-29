@@ -1,73 +1,216 @@
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use adw::glib;
 use adw::gtk;
 use adw::prelude::*;
+use adw::{ActionRow, ExpanderRow, PreferencesGroup, PreferencesPage};
 
 use crate::playback::equalizer::BAND_FREQUENCIES;
 
+mod genre;
+pub(crate) use genre::{EqGenreSettings, GENRE_CHOICES};
+
 #[derive(Clone)]
-struct EqPreset {
-    name: String,
-    gains_db: [f32; 10],
+pub(crate) struct EqPreset {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) gains_db: [f32; 10],
 }
 
-fn load_presets() -> Vec<EqPreset> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/eq_presets");
-    let Ok(entries) = std::fs::read_dir(&directory) else {
-        eprintln!(
-            "Quiet Player: не вдалося прочитати теку пресетів: {}",
-            directory.display()
-        );
-        return Vec::new();
-    };
+#[derive(Clone)]
+pub(crate) struct EqPresetStore {
+    presets: Rc<RefCell<Vec<EqPreset>>>,
+    builtin_directory: PathBuf,
+    user_directory: PathBuf,
+}
 
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("json"))
-        })
-        .collect();
-    paths.sort();
+impl EqPresetStore {
+    pub(crate) fn load() -> Self {
+        let builtin_directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("data/eq_presets");
+        let config_directory = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .unwrap_or_else(|| PathBuf::from(".config"));
+        let user_directory = config_directory.join("quiet-player/eq_presets");
 
-    let mut presets = Vec::new();
-    for path in paths {
-        let filename = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("unknown.json");
-        let parsed = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|source| serde_json::from_str::<serde_json::Value>(&source).ok());
-        let Some(value) = parsed else {
-            eprintln!("Quiet Player: пресет '{filename}' пропущено: помилка читання або JSON");
-            continue;
-        };
-        let Some(gains_db) = extract_preset_gains(&value) else {
-            eprintln!("Quiet Player: пресет '{filename}' пропущено: не знайдено 10 значень смуг еквалайзера");
-            continue;
-        };
-        let name = ["name", "title", "preset", "label"]
-            .iter()
-            .find_map(|key| value.get(*key).and_then(serde_json::Value::as_str))
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                path.file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "Пресет".to_owned());
-        presets.push(EqPreset { name, gains_db });
+        let mut paths = BTreeMap::<String, PathBuf>::new();
+        for directory in [&builtin_directory, &user_directory] {
+            let Ok(entries) = std::fs::read_dir(directory) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file()
+                    || !path
+                        .extension()
+                        .is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("json"))
+                {
+                    continue;
+                }
+                let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                    continue;
+                };
+                if is_valid_preset_id(id) {
+                    // The user copy is visited last and overrides the factory file.
+                    paths.insert(id.to_owned(), path);
+                }
+            }
+        }
+
+        let mut presets = Vec::new();
+        for (id, path) in paths {
+            let parsed = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|source| serde_json::from_str::<serde_json::Value>(&source).ok());
+            let Some(value) = parsed else {
+                eprintln!("Quiet Player: пресет '{id}.json' пропущено: помилка читання або JSON");
+                continue;
+            };
+            let Some(gains_db) = extract_preset_gains(&value) else {
+                eprintln!("Quiet Player: пресет '{id}.json' пропущено: не знайдено 10 значень смуг еквалайзера");
+                continue;
+            };
+            let name = ["name", "title", "preset", "label"]
+                .iter()
+                .find_map(|key| value.get(*key).and_then(serde_json::Value::as_str))
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| id.clone());
+            presets.push(EqPreset { id, name, gains_db });
+        }
+
+        if presets.is_empty() {
+            eprintln!(
+                "Quiet Player: не знайдено коректних пресетів у {}",
+                builtin_directory.display()
+            );
+        }
+
+        Self {
+            presets: Rc::new(RefCell::new(presets)),
+            builtin_directory,
+            user_directory,
+        }
     }
-    presets
+
+    pub(crate) fn presets(&self) -> Vec<EqPreset> {
+        self.presets.borrow().clone()
+    }
+
+    pub(crate) fn get_by_index(&self, index: usize) -> Option<EqPreset> {
+        self.presets.borrow().get(index).cloned()
+    }
+
+    pub(crate) fn get_by_id(&self, id: &str) -> Option<EqPreset> {
+        self.presets
+            .borrow()
+            .iter()
+            .find(|preset| preset.id == id)
+            .cloned()
+    }
+
+    pub(crate) fn matching_id(&self, gains_db: [f32; 10]) -> Option<String> {
+        self.presets
+            .borrow()
+            .iter()
+            .find(|preset| {
+                preset
+                    .gains_db
+                    .iter()
+                    .zip(gains_db.iter())
+                    .all(|(preset_gain, current_gain)| (*preset_gain - *current_gain).abs() <= 0.26)
+            })
+            .map(|preset| preset.id.clone())
+    }
+
+    pub(crate) fn save_gains(&self, id: &str, gains_db: [f32; 10]) -> Result<(), String> {
+        if !is_valid_preset_id(id) || !self.presets.borrow().iter().any(|preset| preset.id == id) {
+            return Err(format!("Невідомий ідентифікатор пресета: {id}"));
+        }
+
+        let user_path = self.user_directory.join(format!("{id}.json"));
+        let source_path = if user_path.is_file() {
+            user_path.clone()
+        } else {
+            self.builtin_directory.join(format!("{id}.json"))
+        };
+        let source = std::fs::read_to_string(&source_path).map_err(|error| {
+            format!(
+                "Не вдалося прочитати пресет '{}': {error}",
+                source_path.display()
+            )
+        })?;
+        let mut value: serde_json::Value = serde_json::from_str(&source)
+            .map_err(|error| format!("Некоректний JSON пресета '{id}': {error}"))?;
+        let object = value
+            .as_object_mut()
+            .ok_or_else(|| format!("Корінь JSON пресета '{id}' має бути об'єктом"))?;
+
+        let sanitized = gains_db.map(|gain| {
+            if gain.is_finite() {
+                gain.clamp(-12.0, 12.0)
+            } else {
+                0.0
+            }
+        });
+        object.insert(
+            "gains_db".to_owned(),
+            serde_json::Value::Array(
+                sanitized
+                    .iter()
+                    .map(|gain| serde_json::json!(*gain))
+                    .collect(),
+            ),
+        );
+        let mut bands = serde_json::Map::new();
+        for (frequency, gain) in BAND_FREQUENCIES.iter().zip(sanitized.iter()) {
+            bands.insert(format!("{frequency:.0}Hz"), serde_json::json!(*gain));
+        }
+        object.insert("bands".to_owned(), serde_json::Value::Object(bands));
+
+        std::fs::create_dir_all(&self.user_directory).map_err(|error| {
+            format!(
+                "Не вдалося створити теку '{}': {error}",
+                self.user_directory.display()
+            )
+        })?;
+        let temporary = self
+            .user_directory
+            .join(format!(".{id}.{}.tmp", std::process::id()));
+        let encoded = serde_json::to_vec_pretty(&value)
+            .map_err(|error| format!("Не вдалося сформувати JSON пресета '{id}': {error}"))?;
+        std::fs::write(&temporary, encoded)
+            .map_err(|error| format!("Не вдалося записати тимчасовий пресет '{id}': {error}"))?;
+        if let Err(error) = std::fs::rename(&temporary, &user_path) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!(
+                "Не вдалося зберегти пресет '{}': {error}",
+                user_path.display()
+            ));
+        }
+
+        if let Some(preset) = self
+            .presets
+            .borrow_mut()
+            .iter_mut()
+            .find(|preset| preset.id == id)
+        {
+            preset.gains_db = sanitized;
+        }
+        Ok(())
+    }
+}
+
+fn is_valid_preset_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
 }
 
 fn extract_preset_gains(value: &serde_json::Value) -> Option<[f32; 10]> {
@@ -276,9 +419,213 @@ mod preset_tests {
     }
 }
 
+pub(crate) fn build_settings_page(
+    presets: EqPresetStore,
+    genre_settings: Rc<RefCell<EqGenreSettings>>,
+    on_preset_edited: Rc<dyn Fn(String, [f32; 10])>,
+) -> PreferencesPage {
+    let page = PreferencesPage::new();
+    page.set_title("Еквалайзер");
+    page.set_icon_name(Some("multimedia-equalizer-symbolic"));
+
+    let preset_items = presets.presets();
+    let mut preset_labels = vec!["Не призначено".to_owned()];
+    preset_labels.extend(preset_items.iter().map(|preset| preset.name.clone()));
+    let preset_label_refs: Vec<&str> = preset_labels.iter().map(String::as_str).collect();
+    let preset_ids: Vec<String> = preset_items
+        .iter()
+        .map(|preset| preset.id.clone())
+        .collect();
+
+    let automation_group = PreferencesGroup::new();
+    automation_group.set_title("Автоматичне перемикання");
+    automation_group.set_description(Some(
+        "Автоматично застосовувати профіль, призначений жанру поточної композиції.",
+    ));
+    let automation_row = ActionRow::new();
+    automation_row.set_title("Вибирати пресет за жанром");
+    automation_row.set_subtitle("Якщо жанр не має відповідності, поточний пресет не змінюється.");
+    let automation_switch = gtk::Switch::new();
+    automation_switch.set_valign(gtk::Align::Center);
+    automation_switch.set_active(genre_settings.borrow().is_enabled());
+    automation_row.add_suffix(&automation_switch);
+    automation_row.set_activatable_widget(Some(&automation_switch));
+    let settings_for_switch = Rc::clone(&genre_settings);
+    automation_switch.connect_active_notify(move |switch| {
+        if let Err(error) = settings_for_switch
+            .borrow_mut()
+            .set_enabled(switch.is_active())
+        {
+            eprintln!(
+                "Quiet Player: не вдалося зберегти автоматичне перемикання еквалайзера: {error}"
+            );
+        }
+    });
+    automation_group.add(&automation_row);
+
+    let mapping_group = PreferencesGroup::new();
+    mapping_group.set_title("Відповідність жанрів і пресетів");
+    mapping_group.set_description(Some(
+        "Для кожного жанру можна вибрати будь-який пресет. «Не призначено» залишає поточне налаштування.",
+    ));
+    for (genre, _) in GENRE_CHOICES {
+        let row = adw::ComboRow::new();
+        row.set_use_markup(false);
+        row.set_title(genre);
+        row.set_subtitle("Пресет для цього жанру");
+        let model = gtk::StringList::new(&preset_label_refs);
+        row.set_model(Some(&model));
+        let selected = genre_settings
+            .borrow()
+            .mapping_for(genre)
+            .and_then(|id| preset_ids.iter().position(|candidate| candidate == &id))
+            .map(|index| index as u32 + 1)
+            .unwrap_or(0);
+        row.set_selected(selected);
+        let settings_for_mapping = Rc::clone(&genre_settings);
+        let genre_for_mapping = (*genre).to_owned();
+        let ids_for_mapping = preset_ids.clone();
+        row.connect_selected_notify(move |row| {
+            let selected = row.selected() as usize;
+            let preset_id = selected
+                .checked_sub(1)
+                .and_then(|index| ids_for_mapping.get(index))
+                .cloned();
+            if let Err(error) = settings_for_mapping
+                .borrow_mut()
+                .set_mapping(&genre_for_mapping, preset_id)
+            {
+                eprintln!(
+                    "Quiet Player: не вдалося зберегти відповідність жанру '{}': {error}",
+                    genre_for_mapping
+                );
+            }
+        });
+        mapping_group.add(&row);
+    }
+    page.add(&automation_group);
+    page.add(&mapping_group);
+
+    let presets_group = PreferencesGroup::new();
+    presets_group.set_title("Пресети");
+    presets_group.set_description(Some(
+        "Зміни зберігаються в особистих копіях пресетів і не змінюють заводські файли програми.",
+    ));
+
+    for preset in preset_items.iter().cloned() {
+        let expander = ExpanderRow::new();
+        expander.set_use_markup(false);
+        expander.set_title(&preset.name);
+
+        let editor_row = ActionRow::new();
+        editor_row.set_title(" ");
+        editor_row.set_size_request(-1, 226);
+        editor_row.add_css_class("quiet-player-equalizer-preset-editor-row");
+
+        let bands = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        bands.set_hexpand(true);
+        bands.set_homogeneous(true);
+        bands.add_css_class("quiet-player-equalizer-bands");
+
+        let scales: Rc<RefCell<Vec<gtk::Scale>>> = Rc::new(RefCell::new(Vec::with_capacity(10)));
+        let latest_gains = Rc::new(RefCell::new(preset.gains_db));
+        let save_pending = Rc::new(Cell::new(false));
+
+        for (index, frequency) in BAND_FREQUENCIES.iter().copied().enumerate() {
+            let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            column.set_hexpand(true);
+            column.set_vexpand(true);
+            column.set_halign(gtk::Align::Center);
+            column.add_css_class("quiet-player-equalizer-column");
+            column.add_css_class("quiet-player-equalizer-preset-column");
+
+            let value_label = gtk::Label::new(None);
+            value_label.set_width_chars(5);
+            value_label.add_css_class("quiet-player-equalizer-value");
+
+            let scale = gtk::Scale::with_range(gtk::Orientation::Vertical, -12.0, 12.0, 0.5);
+            scale.set_inverted(true);
+            scale.set_draw_value(false);
+            scale.set_digits(1);
+            scale.set_increments(0.5, 0.5);
+            scale.set_vexpand(true);
+            scale.set_valign(gtk::Align::Fill);
+            scale.set_value(f64::from(preset.gains_db[index].clamp(-12.0, 12.0)));
+            scale.add_css_class("quiet-player-equalizer-scale");
+            value_label.set_text(&format!("{:+.1}", scale.value()));
+
+            let frequency_label = gtk::Label::new(Some(&format_frequency(frequency)));
+            frequency_label.add_css_class("quiet-player-equalizer-frequency");
+            crate::tooltips::set_tooltip_text(
+                &frequency_label,
+                Some(&format!("{frequency:.0} Гц")),
+            );
+
+            let value_label_for_change = value_label.clone();
+            let scales_for_change = Rc::clone(&scales);
+            let latest_for_change = Rc::clone(&latest_gains);
+            let pending_for_change = Rc::clone(&save_pending);
+            let store_for_change = presets.clone();
+            let preset_id = preset.id.clone();
+            let edited_for_change = Rc::clone(&on_preset_edited);
+            scale.connect_value_changed(move |scale| {
+                value_label_for_change.set_text(&format!("{:+.1}", scale.value()));
+                let gains = {
+                    let current_scales = scales_for_change.borrow();
+                    std::array::from_fn(|band| {
+                        current_scales
+                            .get(band)
+                            .map(|item| item.value() as f32)
+                            .unwrap_or(0.0)
+                    })
+                };
+                *latest_for_change.borrow_mut() = gains;
+
+                if !pending_for_change.replace(true) {
+                    let pending = Rc::clone(&pending_for_change);
+                    let latest = Rc::clone(&latest_for_change);
+                    let store = store_for_change.clone();
+                    let id = preset_id.clone();
+                    let edited = Rc::clone(&edited_for_change);
+                    glib::timeout_add_local(Duration::from_millis(300), move || {
+                        pending.set(false);
+                        let gains = *latest.borrow();
+                        match store.save_gains(&id, gains) {
+                            Ok(()) => edited(id.clone(), gains),
+                            Err(error) => eprintln!(
+                                "Quiet Player: не вдалося зберегти пресет '{id}': {error}"
+                            ),
+                        }
+                        glib::ControlFlow::Break
+                    });
+                }
+            });
+
+            scales.borrow_mut().push(scale.clone());
+            column.append(&value_label);
+            column.append(&scale);
+            column.append(&frequency_label);
+            bands.append(&column);
+        }
+
+        editor_row.add_suffix(&bands);
+        expander.add_row(&editor_row);
+        presets_group.add(&expander);
+    }
+
+    page.add(&presets_group);
+    page
+}
+
 #[derive(Clone)]
 pub struct EqualizerWindow {
     window: adw::Window,
+    scales: Rc<RefCell<Vec<gtk::Scale>>>,
+    value_labels: Rc<RefCell<Vec<gtk::Label>>>,
+    applying_preset: Rc<Cell<bool>>,
+    preset_dropdown: gtk::DropDown,
+    preset_ids: Vec<String>,
+    enabled_switch: gtk::Switch,
 }
 
 impl EqualizerWindow {
@@ -288,6 +635,8 @@ impl EqualizerWindow {
         gains_db: [f32; 10],
         on_enabled_changed: Rc<dyn Fn(bool)>,
         on_gains_changed: Rc<dyn Fn([f32; 10])>,
+        presets: EqPresetStore,
+        on_preset_selected: Rc<dyn Fn(Option<String>)>,
     ) -> Self {
         let window = adw::Window::new();
         if let Some(application) = parent.application() {
@@ -325,15 +674,19 @@ impl EqualizerWindow {
         header.set_hexpand(true);
 
         // quiet-player-equalizer-presets-dropdown
-        let presets = Rc::new(load_presets());
+        let preset_items = presets.presets();
+        let preset_ids: Vec<String> = preset_items
+            .iter()
+            .map(|preset| preset.id.clone())
+            .collect();
         let mut preset_labels = vec!["Власний".to_owned()];
-        preset_labels.extend(presets.iter().map(|preset| preset.name.clone()));
+        preset_labels.extend(preset_items.iter().map(|preset| preset.name.clone()));
         let preset_label_refs: Vec<&str> = preset_labels.iter().map(String::as_str).collect();
         let preset_dropdown = gtk::DropDown::from_strings(&preset_label_refs);
         preset_dropdown.add_css_class("quiet-player-equalizer-preset-dropdown");
         preset_dropdown.set_tooltip_text(Some("Завантажити пресет еквалайзера"));
         let initial_preset =
-            presets
+            preset_items
                 .iter()
                 .position(|preset| {
                     preset.gains_db.iter().zip(gains_db.iter()).all(
@@ -389,7 +742,7 @@ impl EqualizerWindow {
             scale.set_inverted(true);
             scale.set_draw_value(false);
             scale.set_digits(1);
-            scale.set_increments(0.5, 3.0);
+            scale.set_increments(0.5, 0.5);
             scale.set_vexpand(true);
             scale.set_valign(gtk::Align::Fill);
             scale.set_value(f64::from(gains_db[index].clamp(-12.0, 12.0)));
@@ -434,20 +787,26 @@ impl EqualizerWindow {
         }
         root.append(&bands);
 
-        let presets_for_selection = Rc::clone(&presets);
+        let presets_for_selection = presets.clone();
         let scales_for_selection = Rc::clone(&scales);
         let labels_for_selection = Rc::clone(&value_labels);
         let applying_for_selection = Rc::clone(&applying_preset);
         let switch_for_selection = enabled_switch.clone();
         let gains_callback_for_selection = Rc::clone(&on_gains_changed);
+        let preset_selected_callback = Rc::clone(&on_preset_selected);
         preset_dropdown.connect_selected_notify(move |dropdown| {
-            let selected = dropdown.selected() as usize;
-            if selected == 0 {
+            if applying_for_selection.get() {
                 return;
             }
-            let Some(preset) = presets_for_selection.get(selected - 1) else {
+            let selected = dropdown.selected() as usize;
+            if selected == 0 {
+                preset_selected_callback(None);
+                return;
+            }
+            let Some(preset) = presets_for_selection.get_by_index(selected - 1) else {
                 return;
             };
+            preset_selected_callback(Some(preset.id.clone()));
 
             applying_for_selection.set(true);
             let current_scales = scales_for_selection.borrow().clone();
@@ -488,7 +847,56 @@ impl EqualizerWindow {
             glib::Propagation::Stop
         });
 
-        Self { window }
+        Self {
+            window,
+            scales,
+            value_labels,
+            applying_preset,
+            preset_dropdown,
+            preset_ids,
+            enabled_switch,
+        }
+    }
+
+    pub fn set_gains_db(&self, gains_db: [f32; 10]) {
+        self.applying_preset.set(true);
+        let scales = self.scales.borrow().clone();
+        let labels = self.value_labels.borrow().clone();
+        for (index, gain) in gains_db.iter().copied().enumerate() {
+            if let Some(scale) = scales.get(index) {
+                scale.set_value(f64::from(gain.clamp(-12.0, 12.0)));
+            }
+            if let Some(label) = labels.get(index) {
+                label.set_text(&format!("{:+.1}", gain));
+            }
+        }
+        self.applying_preset.set(false);
+    }
+
+    /// Update both the live curve and the Toolbar preset selector.
+    pub(crate) fn apply_preset(&self, preset_id: &str, gains_db: [f32; 10]) {
+        self.applying_preset.set(true);
+        let scales = self.scales.borrow().clone();
+        let labels = self.value_labels.borrow().clone();
+        for (index, gain) in gains_db.iter().copied().enumerate() {
+            if let Some(scale) = scales.get(index) {
+                scale.set_value(f64::from(gain.clamp(-12.0, 12.0)));
+            }
+            if let Some(label) = labels.get(index) {
+                label.set_text(&format!("{gain:+.1}"));
+            }
+        }
+        if let Some(index) = self
+            .preset_ids
+            .iter()
+            .position(|candidate| candidate == preset_id)
+        {
+            self.preset_dropdown.set_selected(index as u32 + 1);
+        } else {
+            self.preset_dropdown.set_selected(0);
+        }
+        self.enabled_switch.set_active(true);
+        self.applying_preset.set(false);
     }
 
     pub fn present(&self) {

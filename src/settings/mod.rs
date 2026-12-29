@@ -11,6 +11,7 @@ use adw::prelude::*;
 use adw::{Application, ApplicationWindow, PreferencesPage};
 
 use crate::app_state::DeleteAction;
+use crate::equalizer::{EqGenreSettings, EqPresetStore};
 use crate::playback::ReplayGainMode;
 use crate::settings::library::build_library_page;
 use crate::sidebar_template::SidebarTemplateCollection;
@@ -23,6 +24,9 @@ pub struct SettingsWindow {
 impl SettingsWindow {
     pub fn new(
         app: &Application,
+        eq_presets: EqPresetStore,
+        eq_genre_settings: Rc<RefCell<EqGenreSettings>>,
+        on_preset_edited: Rc<dyn Fn(String, [f32; 10])>,
         auto_column_width_enabled: bool,
         on_auto_column_width_changed: Rc<dyn Fn(bool)>,
         ignore_articles_in_artist_sorting: bool,
@@ -198,6 +202,8 @@ impl SettingsWindow {
             fade_seek_enabled,
             on_fade_seek_changed,
         );
+        let equalizer_page =
+            crate::equalizer::build_settings_page(eq_presets, eq_genre_settings, on_preset_edited);
 
         let replay_gain_group = adw::PreferencesGroup::new();
         replay_gain_group.set_title("ReplayGain 2.0");
@@ -287,6 +293,7 @@ impl SettingsWindow {
         stack.add_named(&general_page, Some("general"));
         stack.add_named(&library_page, Some("library"));
         stack.add_named(&playback_page, Some("playback"));
+        stack.add_named(&equalizer_page, Some("equalizer"));
         stack.add_named(&templates_page, Some("templates"));
 
         let content_header = adw::HeaderBar::new();
@@ -328,6 +335,7 @@ impl SettingsWindow {
             ("general", "Загальне", "preferences-system-symbolic"),
             ("library", "Фонотека", "folder-symbolic"),
             ("playback", "Відтворення", "media-playback-start-symbolic"),
+            ("equalizer", "Еквалайзер", "multimedia-equalizer-symbolic"),
             ("templates", "Шаблони", "view-list-symbolic"),
         ];
         let mut navigation_rows = Vec::with_capacity(sections.len());
@@ -408,7 +416,8 @@ impl SettingsWindow {
                 0 => ("general", "Загальне"),
                 1 => ("library", "Фонотека"),
                 2 => ("playback", "Відтворення"),
-                3 => ("templates", "Шаблони"),
+                3 => ("equalizer", "Еквалайзер"),
+                4 => ("templates", "Шаблони"),
                 _ => return,
             };
             stack_for_selection.set_visible_child_name(page_name);
