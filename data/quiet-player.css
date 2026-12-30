@@ -379,7 +379,7 @@ window.light .quiet-player-side-bar {
 .quiet-player-sidebar-title {
     font-size: 11px;
     font-weight: 400;
-    letter-spacing: 0.06em;
+    min-height: 40px;
 }
 
 window.dark .quiet-player-sidebar-title {
@@ -429,7 +429,7 @@ button.quiet-player-sidebar-disclosure {
 }
 
 button.quiet-player-sidebar-disclosure image {
-    margin-left: 0;
+    margin-left: auto;
     margin-right: -20px;
     color: #808080;
 }
@@ -892,15 +892,13 @@ window.light.quiet-player-equalizer-window {
 }
 
 .quiet-player-sidebar-title {
-    margin-left: 16px;
+    margin-left: 12px;
     margin-right: 12px;
-    margin-top: 13px;
-    margin-bottom: 13px;
 }
 
 .quiet-player-sidebar-title:dir(rtl) {
     margin-left: 12px;
-    margin-right: 16px;
+    margin-right: 12px;
 }
 
 .quiet-player-tool-bar-panel {
