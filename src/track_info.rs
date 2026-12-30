@@ -154,10 +154,9 @@ pub fn present_multiple_details(
     root.add_css_class("quiet-player-track-info-root");
 
     let top_bar = gtk::CenterBox::new();
-    top_bar.set_hexpand(true);
     top_bar.add_css_class("quiet-player-track-info-top-bar");
     top_bar.add_css_class("quiet-player-window-tab-bar");
-    top_bar.add_css_class("quiet-player-track-info-tabs");
+    crate::window_bars::configure_top_bar(&top_bar);
 
     let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content_bar.set_hexpand(true);
@@ -208,7 +207,7 @@ pub fn present_multiple_details(
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
     switcher.add_css_class("quiet-player-window-tab-switcher");
-    switcher.set_halign(gtk::Align::Center);
+    crate::window_bars::configure_stack_switcher(&switcher);
     top_bar.set_center_widget(Some(&switcher));
     content_bar.append(&stack);
 
@@ -222,15 +221,21 @@ pub fn present_multiple_details(
     );
 
     let bottom_bar = gtk::CenterBox::new();
-    bottom_bar.set_hexpand(true);
     bottom_bar.add_css_class("quiet-player-track-info-bottom-bar");
     bottom_bar.add_css_class("quiet-player-track-info-footer");
+    crate::window_bars::configure_bottom_bar(&bottom_bar);
 
     let selection_label = gtk::Label::new(Some(&format!("Вибрано: {}", tracks.len())));
     selection_label.add_css_class("quiet-player-track-info-label");
+    selection_label.set_valign(gtk::Align::Center);
+    selection_label.set_margin_start(crate::window_bars::BAR_SIDE_INSET);
 
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.add_css_class("quiet-player-track-info-footer-actions");
+    actions.set_valign(gtk::Align::Center);
+    actions.set_margin_top(crate::window_bars::BAR_VERTICAL_INSET);
+    actions.set_margin_bottom(crate::window_bars::BAR_VERTICAL_INSET);
+    actions.set_margin_end(crate::window_bars::BAR_SIDE_INSET);
     let cancel_button = gtk::Button::with_label("Скасувати");
     let cancel_window = window.clone();
     let close_without_confirmation_for_cancel = Rc::clone(&close_without_confirmation);
@@ -323,10 +328,9 @@ pub fn present(
     // TopBar: centered tabs and the only area that controls window movement
     // and maximize/unmaximize gestures.
     let top_bar = gtk::CenterBox::new();
-    top_bar.set_hexpand(true);
     top_bar.add_css_class("quiet-player-track-info-top-bar");
     top_bar.add_css_class("quiet-player-window-tab-bar");
-    top_bar.add_css_class("quiet-player-track-info-tabs");
+    crate::window_bars::configure_top_bar(&top_bar);
 
     // ContentBar: the stack expands to consume all space between the bars.
     let content_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -418,7 +422,7 @@ pub fn present(
     let switcher = gtk::StackSwitcher::new();
     switcher.set_stack(Some(&stack));
     switcher.add_css_class("quiet-player-window-tab-switcher");
-    switcher.set_halign(gtk::Align::Center);
+    crate::window_bars::configure_stack_switcher(&switcher);
     top_bar.set_center_widget(Some(&switcher));
 
     content_bar.append(&stack);
@@ -427,12 +431,16 @@ pub fn present(
 
     // Bottom controls: navigation on the left, dialog actions on the right.
     let bottom_bar = gtk::CenterBox::new();
-    bottom_bar.set_hexpand(true);
     bottom_bar.add_css_class("quiet-player-track-info-bottom-bar");
     bottom_bar.add_css_class("quiet-player-track-info-footer");
+    crate::window_bars::configure_bottom_bar(&bottom_bar);
 
     let navigation = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     navigation.add_css_class("quiet-player-track-info-footer-navigation");
+    navigation.set_valign(gtk::Align::Center);
+    navigation.set_margin_start(crate::window_bars::BAR_SIDE_INSET);
+    navigation.set_margin_top(crate::window_bars::BAR_VERTICAL_INSET);
+    navigation.set_margin_bottom(crate::window_bars::BAR_VERTICAL_INSET);
 
     let previous_button = gtk::Button::new();
     previous_button.add_css_class("flat");
@@ -600,6 +608,10 @@ pub fn present(
 
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     actions.add_css_class("quiet-player-track-info-footer-actions");
+    actions.set_valign(gtk::Align::Center);
+    actions.set_margin_top(crate::window_bars::BAR_VERTICAL_INSET);
+    actions.set_margin_bottom(crate::window_bars::BAR_VERTICAL_INSET);
+    actions.set_margin_end(crate::window_bars::BAR_SIDE_INSET);
 
     let cancel_button = gtk::Button::with_label("Скасувати");
     let cancel_window = window.clone();

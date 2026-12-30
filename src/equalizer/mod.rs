@@ -777,6 +777,9 @@ impl EqualizerWindow {
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("quiet-player-equalizer");
+        root.set_hexpand(true);
+        root.set_spacing(14);
+        root.set_margin_bottom(18);
 
         // Preset selector lives in the BottomBar.
         let preset_items = presets.presets();
@@ -792,6 +795,7 @@ impl EqualizerWindow {
         preset_dropdown.set_tooltip_text(Some("Завантажити пресет еквалайзера"));
         preset_dropdown.set_margin_top(6);
         preset_dropdown.set_margin_bottom(2);
+        preset_dropdown.set_valign(gtk::Align::Center);
         let initial_preset =
             preset_items
                 .iter()
@@ -811,10 +815,12 @@ impl EqualizerWindow {
         // TopBar: enabled switch on the left, page tabs in the centre, reset on the right.
         let top_bar = gtk::CenterBox::new();
         top_bar.add_css_class("quiet-player-equalizer-top-bar");
-        top_bar.set_hexpand(true);
+        top_bar.add_css_class("quiet-player-window-tab-bar");
+        crate::window_bars::configure_top_bar(&top_bar);
 
         let enabled_switch = gtk::Switch::new();
         enabled_switch.set_valign(gtk::Align::Center);
+        enabled_switch.set_margin_start(crate::window_bars::BAR_SIDE_INSET);
         enabled_switch.set_active(enabled);
         top_bar.set_start_widget(Some(&enabled_switch));
         enabled_switch.connect_active_notify(move |switch| {
@@ -824,17 +830,18 @@ impl EqualizerWindow {
         let reset_button = gtk::Button::from_icon_name("reset-settings-symbolic");
         reset_button.set_tooltip_text(Some("Скинути налаштування еквалайзера"));
         reset_button.set_valign(gtk::Align::Center);
+        reset_button.set_margin_end(crate::window_bars::BAR_SIDE_INSET);
         reset_button.add_css_class("flat");
         reset_button.add_css_class("quiet-player-equalizer-reset");
         top_bar.set_end_widget(Some(&reset_button));
 
-        // Keep TopBar and its separator together: the root Box's 14 px
-        // spacing belongs after this section, not between the tabs and separator.
-        top_bar.add_css_class("quiet-player-window-tab-bar");
+        // Keep the TopBar and its full-width separator in one zero-spacing section.
         let top_section = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        top_section.set_hexpand(true);
         top_section.append(&top_bar);
 
         let top_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        top_separator.set_hexpand(true);
         top_section.append(&top_separator);
         root.append(&top_section);
 
@@ -842,6 +849,8 @@ impl EqualizerWindow {
         let center_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
         center_bar.add_css_class("quiet-player-equalizer-center-bar");
         center_bar.set_hexpand(true);
+        center_bar.set_margin_start(crate::window_bars::BAR_SIDE_INSET);
+        center_bar.set_margin_end(crate::window_bars::BAR_SIDE_INSET);
 
         let center_stack = gtk::Stack::new();
         center_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
@@ -975,11 +984,7 @@ impl EqualizerWindow {
         let switcher = gtk::StackSwitcher::new();
         switcher.set_stack(Some(&center_stack));
         switcher.add_css_class("quiet-player-window-tab-switcher");
-        switcher.set_halign(gtk::Align::Center);
-        // Keep the tab buttons at their natural height inside the 74 px TopBar.
-        switcher.set_valign(gtk::Align::Center);
-        // Keep the tab bar geometry predictable without adding outer margins.
-        top_bar.set_size_request(-1, 74);
+        crate::window_bars::configure_stack_switcher(&switcher);
         top_bar.set_center_widget(Some(&switcher));
         center_stack.set_visible_child_name("equalizer");
 
@@ -988,12 +993,13 @@ impl EqualizerWindow {
         crate::track_info::install_window_top_bar_interactions(&window, &top_bar);
 
         let bottom_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        bottom_separator.set_hexpand(true);
         root.append(&bottom_separator);
 
         // BottomBar: keep the preset DropDown exactly centred.
         let bottom_bar = gtk::CenterBox::new();
         bottom_bar.add_css_class("quiet-player-equalizer-bottom-bar");
-        bottom_bar.set_hexpand(true);
+        crate::window_bars::configure_bottom_bar(&bottom_bar);
         bottom_bar.set_center_widget(Some(&preset_dropdown));
         root.append(&bottom_bar);
 

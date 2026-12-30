@@ -562,28 +562,28 @@ window.light .quiet-player-column-header-row {
 
 /* ColumnHeader positioning is controlled here. */
 
-.quiet-player-column-header-content {
-    border-spacing: 0;
-}
+/*.quiet-player-column-header-content {
+    border-spacing: 100px;
+}*/
 
-.quiet-player-column-header-label-slot {
-    min-width: 0;
-}
+/*.quiet-player-column-header-label-slot {
+    min-width: 100px;
+}*/
 
-.quiet-player-column-header-label {
+/*.quiet-player-column-header-label {
     margin-top: 0px;
     margin-bottom: 0px;
-}
+}*/
 
-.quiet-player-column-header-label-left {
+/*.quiet-player-column-header-label-left {
     margin-left: 0px;
     margin-right: auto;
-}
+}*/
 
-.quiet-player-column-header-label-right {
+/*.quiet-player-column-header-label-right {
     margin-left: auto;
     margin-right: 0px;
-}
+}*/
 
 .quiet-player-column-sort-indicator {
     border-spacing: 0px;
@@ -630,25 +630,25 @@ window.light .quiet-player-column-header .quiet-player-column-sort-icon {
 }
 
 window.dark .quiet-player-column-resize-handle:hover {
-    background-color: rgba(160, 160, 160, 0.28);
+    background-color: #ffffff;
 }
 
 window.light .quiet-player-column-resize-handle:hover {
-    background-color: rgba(60, 60, 68, 0.18);
+    background-color: #000000;
 }
 
-.quiet-player-track-list {
+/*.quiet-player-track-list {
     background-color: transparent;
-}
+}*/
 
 .quiet-player-track-list > row {
     padding: 0;
     margin: 0;
 }
 
-.quiet-player-track-row-grid {
+/*.quiet-player-track-row-grid {
     margin: 0;
-}
+}*/
 
 .quiet-player-track-row {
     min-height: 34px;
@@ -670,9 +670,6 @@ window.light .quiet-player-track-row-even {
     background-color: #f5f5f6;
 }
 
-/* Style only the labels that are direct cells of the TrackList grid.
- * The row's context popover is also parented to the row, so a broad
- * descendant selector would incorrectly override its menu-item hover color. */
 window.dark .quiet-player-track-row-grid > label {
     color: #808080;
     margin-left: 12px;
@@ -690,7 +687,7 @@ window.dark .quiet-player-track-list > row:hover > .quiet-player-track-row {
 }
 
 window.light .quiet-player-track-list > row:hover > .quiet-player-track-row {
-    background-color: rgba(70, 70, 78, 0.06);
+    background-color: rgba(0, 0, 0, 0.01);
 }
 
 window.dark .quiet-player-track-list > row:selected > .quiet-player-track-row,
@@ -706,7 +703,7 @@ window.light
     .quiet-player-track-list
     > row:selected:hover
     > .quiet-player-track-row {
-    background-color: rgba(70, 70, 78, 0.14);
+    background-color: rgba(0, 0, 0, 0.03);
 }
 
 window.dark .quiet-player-track-row-playing,
@@ -716,7 +713,7 @@ window.dark .quiet-player-track-row-playing:hover {
 
 window.light .quiet-player-track-row-playing,
 window.light .quiet-player-track-row-playing:hover {
-    background-color: #e6defa;
+    background-color: rgba(0, 0, 0, 0.06);
 }
 
 /* Прибираємо стандартне акцентне оформлення GTK для вибраного рядка */
@@ -728,15 +725,15 @@ window.dark .quiet-player-track-list > row:selected:hover {
 }
 
 .quiet-player-empty-hint {
-    font-size: 0.95em;
+    font-size: 11px;
 }
 
 window.dark .quiet-player-empty-hint {
-    color: rgba(133, 133, 141, 1);
+    color: #828282;
 }
 
 window.light .quiet-player-empty-hint {
-    color: rgba(95, 95, 103, 1);
+    color: #464646;
 }
 
 /* SideBar full-width TrackList-style rows */
@@ -818,18 +815,17 @@ window.light .quiet-player-equalizer {
     color: #252529;
 }
 
-.quiet-player-equalizer-title {
-    font-size: 18px;
-    font-weight: 700;
-}
-
-.quiet-player-equalizer-control-label {
-    font-size: 12px;
-}
-
 .quiet-player-equalizer-value {
     font-size: 11px;
     font-weight: 600;
+}
+
+window.dark .quiet-player-equalizer-value {
+    color: #a0a0a0;
+}
+
+window.light .quiet-player-equalizer-value {
+    color: #606068;
 }
 
 .quiet-player-equalizer-frequency {
@@ -982,12 +978,7 @@ window.light.quiet-player-equalizer-window {
     min-height: 34px;
 }
 
-/* Equalizer layout: spacing and fixed control geometry are style values. */
-.quiet-player-equalizer {
-    border-spacing: 14px;
-    /* TopBar supplies its own 20 px tab breathing room. */
-    margin: 0 20px 18px 20px;
-}
+/* Equalizer section spacing and horizontal insets are configured in Rust. */
 
 .quiet-player-equalizer-bands {
     border-spacing: 2px;
@@ -1161,16 +1152,7 @@ window.light.quiet-player-track-info-window .quiet-player-track-info-artwork {
     box-shadow: none;
 }
 
-.quiet-player-window-tab-bar {
-    min-height: 0px;
-    padding: 0;
-    margin: 0;
-}
-
-/* TrackInfo keeps its original 20 px breathing room around the tab bar. */
-.quiet-player-window-tab-bar.quiet-player-track-info-tabs {
-    margin: 20px;
-}
+/* Bar dimensions and child positioning are configured in Rust. */
 
 
 .quiet-player-track-info-content-bar,
@@ -1231,8 +1213,6 @@ window.light .quiet-player-track-info-footer {
 }
 
 .quiet-player-track-info-footer {
-    min-height: 0px;
-    padding: 20px 20px;
     border: none;
     box-shadow: none;
 }
@@ -1248,75 +1228,11 @@ button.quiet-player-track-info-navigation-button {
     padding: 0;
 }
 
-/* -------- Track Info tabs: fully CSS-controlled StackSwitcher -------- */
-
-stackswitcher.quiet-player-window-tab-switcher {
-    min-width: 0;
-    min-height: 0;
-    padding: 0;
-    margin: 0;
-    border: none;
-    background-color: transparent;
-    background-image: none;
-    box-shadow: none;
-}
-
+/* Tab text spacing is the only geometry controlled by CSS. */
 stackswitcher.quiet-player-window-tab-switcher button {
-    min-width: 0;
-    min-height: 32px;
-    padding: 0 10px;
-    margin: 0 3px;
-    border: 1px solid transparent;
-    border-radius: 9px;
-    background-color: transparent;
-    background-image: none;
-    box-shadow: none;
-    font-size: 13px;
-    font-weight: 600;
+    padding-left: 0;
+    padding-right: 0;
 }
-
-stackswitcher.quiet-player-window-tab-switcher button label {
-    margin: 0;
-    padding: 0;
-}
-
-window.dark stackswitcher.quiet-player-window-tab-switcher button {
-    color: #a6a6a6;
-    background-color: #1e1e1e;
-}
-
-window.light stackswitcher.quiet-player-window-tab-switcher button {
-    color: #55555c;
-}
-
-window.dark stackswitcher.quiet-player-window-tab-switcher button:hover {
-    background-color: rgba(255, 255, 255, 0.07);
-    color: #e0e0e0;
-}
-
-window.light stackswitcher.quiet-player-window-tab-switcher button:hover {
-    background-color: rgba(0, 0, 0, 0.05);
-    color: #252529;
-}
-
-window.dark stackswitcher.quiet-player-window-tab-switcher button:checked {
-    background-color: #3c3c3c;
-    color: #f0f0f0;
-}
-
-window.light stackswitcher.quiet-player-window-tab-switcher button:checked {
-    background-color: #e8e4ee;
-    color: #252529;
-}
-
-window.dark stackswitcher.quiet-player-window-tab-switcher button:checked:hover {
-    background-color: #38383f;
-}
-
-window.light stackswitcher.quiet-player-window-tab-switcher button:checked:hover {
-    background-color: #ded9e8;
-}
-
 
 
 /* ---------------- Track Info: embedded album cover ---------------- */

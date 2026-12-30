@@ -14,6 +14,7 @@ mod tool_bar;
 mod tooltips;
 mod track_info;
 mod track_list;
+mod window_bars;
 
 fn main() -> adw::glib::ExitCode {
     app::run()
